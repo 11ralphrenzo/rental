@@ -32,6 +32,7 @@ import { useAuth } from "@/context/AuthContext";
 import { GetAllRequests } from "@/services/admin-requests-service";
 
 const adminNavItems = [
+  { name: "Dashboard", href: "/admin", icon: LayoutGrid },
   { name: "Properties", href: "/admin/properties", icon: Home },
   { name: "Renters", href: "/admin/renters", icon: UsersRound },
   { name: "Bills", href: "/admin/bills", icon: ReceiptText },
@@ -69,7 +70,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           <SidebarGroupLabel className="text-[10px] font-bold tracking-widest text-zinc-400 uppercase mb-2 px-2">Main Menu</SidebarGroupLabel>
           <SidebarMenu className="gap-2 px-2">
             {adminNavItems.map((item) => {
-              const isActive = pathname.startsWith(item.href);
+              const isActive = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
               const showBadge = item.name === "Requests" && pendingCount > 0;
               return (
                 <SidebarMenuItem key={item.name}>

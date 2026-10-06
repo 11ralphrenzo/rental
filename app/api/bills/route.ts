@@ -151,6 +151,7 @@ export async function PUT(req: NextRequest) {
         customCharges: customCharges || [],
         total,
         status,
+        updatedAt: new Date(),
       }).filter(([_, v]) => v !== undefined && v !== null && (typeof v !== 'number' || !Number.isNaN(v)))
     );
     await docRef.update(updateData);

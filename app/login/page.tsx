@@ -50,7 +50,7 @@ function Page() {
       if (response.data?.accessToken) {
         login(response.data.accessToken, response.data);
         toast.success(`Logged in successfully.`);
-        router.replace("renter/dashboard");
+        router.replace("/renter/dashboard");
       }
     } catch (err) {
       toast.dismiss();

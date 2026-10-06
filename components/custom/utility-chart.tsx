@@ -31,6 +31,10 @@ function UtilityDialog({
 
   if (!mounted) return null;
 
+  const totalCost = chartData.reduce((sum, d) => sum + (d.totalCost || 0), 0);
+  const avgCost = chartData.length > 0 ? totalCost / chartData.length : 0;
+  const avgUsage = chartData.length > 0 ? chartData.reduce((sum, d) => sum + d.value, 0) / chartData.length : 0;
+
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200" onClick={onClose}>
       <div className="w-full max-w-md max-h-[90vh] flex flex-col bg-white rounded-[28px] shadow-[0_24px_64px_-8px_rgba(0,0,0,0.18)] overflow-hidden animate-in slide-in-from-bottom-4 duration-300" onClick={e => e.stopPropagation()}>
@@ -42,7 +46,7 @@ function UtilityDialog({
              </div>
              <div>
                <h2 className="text-base font-black text-zinc-900 leading-none">{name}</h2>
-               <p className="text-[11px] text-zinc-500 font-medium mt-0.5">Usage History</p>
+               <p className="text-[11px] text-zinc-500 font-medium mt-0.5">Usage History & Charges</p>
              </div>
            </div>
            <button onClick={onClose} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white border border-zinc-200/60 flex items-center justify-center text-zinc-500 hover:text-zinc-900 transition-all">
@@ -82,6 +86,22 @@ function UtilityDialog({
            </div>
          </div>
 
+         {/* Summary Stats */}
+         <div className="grid grid-cols-3 divide-x divide-zinc-100 bg-zinc-50/50 border-b border-zinc-100 shrink-0">
+            <div className="p-3 text-center">
+              <p className="text-[8px] font-bold text-zinc-400 uppercase tracking-widest mb-0.5">Avg Usage</p>
+              <p className="text-xs font-black text-zinc-800">{avgUsage.toFixed(2)} <span className="text-[8px] text-zinc-500 font-medium">{unit}</span></p>
+            </div>
+            <div className="p-3 text-center">
+              <p className="text-[8px] font-bold text-zinc-400 uppercase tracking-widest mb-0.5">Avg Cost</p>
+              <p className="text-xs font-black text-zinc-800">{formatCurrency(avgCost)}</p>
+            </div>
+            <div className="p-3 text-center">
+              <p className="text-[8px] font-bold text-zinc-400 uppercase tracking-widest mb-0.5">Total</p>
+              <p className="text-xs font-black text-zinc-800">{formatCurrency(totalCost)}</p>
+            </div>
+         </div>
+
          {/* List of readings */}
          <div className="flex-1 overflow-y-auto px-6 py-2 pb-6">
             {chartData.slice().reverse().map((d, i) => (
@@ -93,9 +113,9 @@ function UtilityDialog({
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-sm font-black text-zinc-700">{d.value} <span className="text-[9px] text-zinc-400">{unit}</span></p>
+                  <p className="text-sm font-black text-zinc-700">{formatCurrency(d.totalCost)}</p>
                   <p className="text-[9px] font-medium text-zinc-400 mt-0.5">
-                    {d.prev} → {d.curr} {d.rate !== undefined ? `@ ${formatCurrency(d.rate)}` : ""}
+                    {d.value} {unit} ({d.prev} → {d.curr}) {d.rate !== undefined ? `@ ${formatCurrency(d.rate)}` : ""}
                   </p>
                 </div>
               </div>
@@ -154,14 +174,15 @@ export function UtilityChart({ bills }: { bills: Bill[] }) {
           value: Number((u.curr - u.prev).toFixed(2)),
           prev: Number(u.prev.toFixed(2)),
           curr: Number(u.curr.toFixed(2)),
-          rate: u.rate
+          rate: u.rate,
+          totalCost: u.total || 0
         };
       });
   };
 
   return (
     <>
-      <div className="flex overflow-x-auto gap-3 pb-1 pt-1 -mx-1 px-1 snap-x snap-mandatory [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+      <div className="flex overflow-x-auto gap-2 pb-1 pt-1 -mx-1 px-1 snap-x snap-mandatory [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
         {uNames.map((name, index) => {
           const unit = utilityUnits.get(name) || "";
           const color = colors[index % colors.length];
@@ -173,20 +194,20 @@ export function UtilityChart({ bills }: { bills: Bill[] }) {
             <button 
               key={name} 
               onClick={() => setSelectedUtility(name)}
-              className="w-[106px] shrink-0 snap-start rounded-[16px] bg-white border border-zinc-100 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col hover:shadow-[0_4px_20px_-4px_rgba(0,0,0,0.08)] hover:-translate-y-0.5 transition-all group text-left relative"
+              className="w-[86px] shrink-0 snap-start rounded-[12px] bg-white border border-zinc-100 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.04)] overflow-hidden flex flex-col hover:shadow-[0_4px_20px_-4px_rgba(0,0,0,0.08)] hover:-translate-y-0.5 transition-all group text-left relative"
             >
-              <div className="p-3 pb-1 z-10 w-full">
-                <div className="flex items-center gap-1.5 mb-1.5">
+              <div className="p-2 pb-0.5 z-10 w-full">
+                <div className="flex items-center gap-1 mb-1">
                   <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }} />
-                  <span className="text-[8px] font-bold text-zinc-400 uppercase tracking-widest truncate">{name}</span>
+                  <span className="text-[7px] font-bold text-zinc-400 uppercase tracking-widest truncate">{name}</span>
                 </div>
                 <div className="flex items-baseline gap-1">
-                  <span className="text-base font-black tracking-tight text-zinc-800 leading-none">{chartData[chartData.length - 1].value}</span>
-                  <span className="text-[8px] font-medium text-zinc-400">{unit}</span>
+                  <span className="text-[15px] font-black tracking-tight text-zinc-800 leading-none">{chartData[chartData.length - 1].value}</span>
+                  <span className="text-[7px] font-medium text-zinc-400">{unit}</span>
                 </div>
               </div>
               
-              <div className="w-full h-[35px] mt-1.5 opacity-60 group-hover:opacity-100 transition-opacity duration-300 relative z-10">
+              <div className="w-full h-[28px] mt-1 opacity-60 group-hover:opacity-100 transition-opacity duration-300 relative z-10">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={chartData} margin={{ left: -10, right: -10, top: 2, bottom: -10 }}>
                     <Line 
@@ -201,7 +222,7 @@ export function UtilityChart({ bills }: { bills: Bill[] }) {
                 </ResponsiveContainer>
               </div>
 
-              <div className="absolute bottom-0 left-0 right-0 h-8 opacity-[0.08] group-hover:opacity-[0.12] transition-opacity pointer-events-none" style={{ background: `linear-gradient(to top, ${color}, transparent)` }} />
+              <div className="absolute bottom-0 left-0 right-0 h-6 opacity-[0.08] group-hover:opacity-[0.12] transition-opacity pointer-events-none" style={{ background: `linear-gradient(to top, ${color}, transparent)` }} />
             </button>
           )
         })}

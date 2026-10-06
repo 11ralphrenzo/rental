@@ -1,4 +1,5 @@
 import { Calendar } from "@/components/ui/calendar";
+import { useRouter } from "next/navigation";
 import {
   SidebarGroup,
   SidebarGroupContent,
@@ -19,6 +20,13 @@ import NoData from "@/components/custom/no-data";
 export function SideBarCalendar() {
   const { user } = useAuth();
   const isRenter = !!user?.propertyId;
+  const router = useRouter();
+
+  const handleCardClick = () => {
+    if (!isRenter && closestBilling) {
+      router.push(`/admin/bills?action=new&renterId=${closestBilling.renter.id}`);
+    }
+  };
 
   const [renters, setRenters] = useState<Renter[]>([]);
   const [loading, setLoading] = useState(true);
@@ -86,54 +94,47 @@ export function SideBarCalendar() {
     <SidebarGroup className="px-3 pt-3 pb-4">
       {!loading &&
         (closestBilling ? (
-          <div className="bg-white/70 backdrop-blur-2xl border border-white/80 rounded-[20px] p-3 shadow-sm hover:shadow-md transition-all flex items-center gap-3 w-full relative overflow-hidden group">
-            
-            {/* Subtle Background Glow */}
-            <div className={cn(
-              "absolute -right-4 -top-4 w-16 h-16 rounded-full blur-2xl opacity-20 transition-all",
-              closestBilling.days <= 3 ? "bg-red-500" : "bg-emerald-500"
-            )} />
-
-            {/* Icon */}
-            <div className={cn(
-              "p-2 rounded-full shrink-0 z-10",
-              closestBilling.days <= 3 ? "bg-red-50 text-red-500" : "bg-emerald-50 text-emerald-600"
-            )}>
-              {closestBilling.days <= 3 ? (
-                <AlertCircle size={18} strokeWidth={2.5} />
-              ) : (
-                <CalendarClock size={18} strokeWidth={2.5} />
-              )}
-            </div>
-
-            {/* Details (Name & Date) */}
-            <div className="flex-1 min-w-0 z-10">
-              <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-0.5">
-                Next Invoice
-              </p>
-              <p className="text-xs text-zinc-700 font-semibold truncate">
-                {!isRenter && <span className="text-zinc-400 font-medium">{closestBilling.renter.name || "Renter"} • </span>}
-                {closestBilling.date.toLocaleDateString(undefined, {
-                  month: "short",
-                  day: "numeric",
-                })}
-              </p>
-            </div>
-
-            {/* Days Left */}
-            <div className="flex flex-col items-center justify-center pr-1 shrink-0 z-10">
-              <span
-                className={cn(
-                  "text-2xl font-black tabular-nums leading-none tracking-tighter",
-                  closestBilling.days <= 3
-                    ? "text-red-500"
-                    : "text-zinc-800"
+          <div 
+            onClick={handleCardClick}
+            className={cn(
+              "flex items-center justify-between p-3 rounded-[16px] bg-white/60 backdrop-blur-md border border-white/60 transition-colors shadow-sm",
+              !isRenter ? "cursor-pointer hover:bg-white/80" : ""
+            )}
+          >
+            <div className="flex items-center gap-3">
+              <div className={cn(
+                "flex h-9 w-9 items-center justify-center rounded-[12px]",
+                closestBilling.days <= 3 ? "bg-red-50 text-red-500" : "bg-white text-zinc-500 shadow-sm"
+              )}>
+                {closestBilling.days <= 3 ? (
+                  <AlertCircle size={16} strokeWidth={2.5} />
+                ) : (
+                  <CalendarClock size={16} strokeWidth={2.5} />
                 )}
-              >
+              </div>
+              <div className="flex flex-col">
+                <span className="text-[11px] font-medium text-zinc-500">
+                  Next Invoice
+                </span>
+                <span className="text-sm font-semibold text-zinc-800 truncate">
+                  {!isRenter && <span className="text-zinc-400 font-normal">{closestBilling.renter.name?.split(' ')[0] || "Renter"} • </span>}
+                  {closestBilling.date.toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </span>
+              </div>
+            </div>
+            
+            <div className="flex flex-col items-end">
+              <span className={cn(
+                "text-base font-bold leading-none",
+                closestBilling.days <= 3 ? "text-red-500" : "text-zinc-800"
+              )}>
                 {closestBilling.days}
               </span>
-              <span className="text-[9px] font-bold text-zinc-400 uppercase tracking-widest mt-0.5">
-                {closestBilling.days === 1 ? "Day" : "Days"}
+              <span className="text-[10px] font-medium text-zinc-400 mt-0.5">
+                {closestBilling.days === 1 ? "Day" : "Days"} left
               </span>
             </div>
           </div>

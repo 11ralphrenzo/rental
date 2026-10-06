@@ -16,15 +16,15 @@ import { MessageSquarePlus } from "lucide-react";
 
 // ── CHANNEL PRESETS ───────────────────────────────────────────────────────────
 const CHANNEL_COLORS: Record<string, { color: string; bg: string }> = {
-  GCash:     { color: "#0066FF", bg: "#EFF6FF" },
-  Maya:      { color: "#00B14F", bg: "#ECFDF5" },
-  BPI:       { color: "#B91C1C", bg: "#FEF2F2" },
-  BDO:       { color: "#1D4ED8", bg: "#EFF6FF" },
+  GCash: { color: "#0066FF", bg: "#EFF6FF" },
+  Maya: { color: "#00B14F", bg: "#ECFDF5" },
+  BPI: { color: "#B91C1C", bg: "#FEF2F2" },
+  BDO: { color: "#1D4ED8", bg: "#EFF6FF" },
   UnionBank: { color: "#7C3AED", bg: "#F5F3FF" },
   Metrobank: { color: "#B45309", bg: "#FFFBEB" },
-  Maribank:  { color: "#EA580C", bg: "#FFF7ED" },
-  GoTyme:    { color: "#0284C7", bg: "#F0F9FF" },
-  Other:     { color: "#52525B", bg: "#F4F4F5" },
+  Maribank: { color: "#EA580C", bg: "#FFF7ED" },
+  GoTyme: { color: "#0284C7", bg: "#F0F9FF" },
+  Other: { color: "#52525B", bg: "#F4F4F5" },
 };
 function getChannelStyle(ch: string) {
   return CHANNEL_COLORS[ch] ?? CHANNEL_COLORS["Other"];
@@ -34,9 +34,11 @@ function getChannelStyle(ch: string) {
 function HowToPayDialog({
   channels,
   onClose,
+  contactUrl,
 }: {
   channels: PaymentChannel[];
   onClose: () => void;
+  contactUrl?: string | null;
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -128,48 +130,31 @@ function HowToPayDialog({
 
           {/* Active Channel Detail */}
           <div className="px-6 py-5 space-y-4">
-            {/* Channel badge */}
-            <div className="flex items-center gap-2">
-              <span
-                className="px-3 py-1 rounded-full text-xs font-black border"
-                style={{ background: style.bg, color: style.color, borderColor: style.color + "30" }}
-              >
-                {active.channel}
-              </span>
-            </div>
-
-            {/* Compact Account Details */}
-            <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-[14px] overflow-hidden">
-              <div className="flex items-center justify-between p-3 gap-3">
-                <div className="flex flex-col min-w-0">
-                  <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-0.5">{active.account_name || "Account Number"}</p>
-                  <p className="text-sm font-black text-zinc-900 tabular-nums tracking-tight truncate leading-none">{active.account_number}</p>
-                </div>
+            {/* Account Details */}
+            <div className="bg-zinc-50 border border-zinc-100 rounded-[16px] p-3 flex items-center justify-between gap-3 shadow-[0_2px_10px_-4px_rgba(0,0,0,0.02)]">
+              <div className="flex flex-col min-w-0 px-1">
+                <p className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1">{active.account_name || active.channel}</p>
+                <p className="text-[17px] font-black text-zinc-900 tabular-nums truncate leading-none">{active.account_number}</p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {active.qr_data && (
+                  <button
+                    onClick={() => setQrZoom(active.qr_data!)}
+                    className="w-9 h-9 rounded-full bg-white border border-zinc-200 shadow-sm flex items-center justify-center text-zinc-700 hover:text-zinc-900 hover:border-zinc-300 transition-all active:scale-95"
+                    title="Show QR Code"
+                  >
+                    <QrCode className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   onClick={() => copyToClipboard(active.account_number, active.id + "-num")}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-zinc-200 shadow-sm flex items-center gap-1.5 text-[11px] font-bold text-zinc-700 hover:text-zinc-900 hover:border-zinc-300 transition-all shrink-0 active:scale-95"
+                  className="px-4 py-2 rounded-full bg-white border border-zinc-200 shadow-sm flex items-center gap-1.5 text-xs font-bold text-zinc-700 hover:text-zinc-900 hover:border-zinc-300 transition-all active:scale-95"
                 >
-                  {copied === active.id + "-num" ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied === active.id + "-num" ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
                   {copied === active.id + "-num" ? "Copied" : "Copy"}
                 </button>
               </div>
             </div>
-
-            {/* QR Code */}
-            {active.qr_data && (
-              <div className="flex flex-col items-center gap-2">
-                <button
-                  onClick={() => setQrZoom(active.qr_data!)}
-                  className="relative w-36 h-36 rounded-[20px] overflow-hidden border-2 border-zinc-100 bg-white shadow-sm hover:scale-105 active:scale-95 transition-transform p-3"
-                >
-                  <QRCode value={active.qr_data} size={120} style={{ width: "100%", height: "100%" }} />
-                  <div className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-black/60 flex items-center justify-center">
-                    <QrCode className="w-2.5 h-2.5 text-white" />
-                  </div>
-                </button>
-                <p className="text-[10px] text-zinc-400 font-semibold">Tap to enlarge</p>
-              </div>
-            )}
 
             {/* Instructions */}
             {active.instructions && (
@@ -181,7 +166,18 @@ function HowToPayDialog({
           </div>
 
           {/* Footer */}
-          <div className="px-6 py-4 bg-zinc-50 border-t border-zinc-100 flex justify-end">
+          <div className="px-6 py-4 bg-zinc-50 border-t border-zinc-100 flex justify-between gap-3">
+            {contactUrl ? (
+              <a
+                href={contactUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-5 py-2.5 bg-[#0084FF]/10 hover:bg-[#0084FF]/20 text-[#0084FF] font-bold text-xs rounded-full transition-all flex items-center gap-2"
+              >
+                <MessageCircle className="w-4 h-4" />
+                Contact
+              </a>
+            ) : <div />}
             <button
               onClick={onClose}
               className="px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-xs rounded-full shadow-sm transition-all"
@@ -200,10 +196,12 @@ function PendingBillsDialog({
   bills,
   totalUnpaid,
   onClose,
+  onPay,
 }: {
   bills: Bill[];
   totalUnpaid: number;
   onClose: () => void;
+  onPay?: () => void;
 }) {
   // Close on backdrop click
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -222,7 +220,7 @@ function PendingBillsDialog({
       onClick={(e) => { if (e.target === backdropRef.current) onClose(); }}
     >
       <div className="w-full max-w-md bg-white rounded-[28px] shadow-[0_24px_64px_-8px_rgba(0,0,0,0.18)] overflow-hidden animate-in slide-in-from-bottom-4 duration-300">
-        
+
         {/* Header */}
         <div className="relative bg-amber-50 border-b border-amber-100 px-6 py-5">
           <div className="flex items-center gap-3">
@@ -252,10 +250,10 @@ function PendingBillsDialog({
               <div className="flex items-start justify-between">
                 <div>
                   <p className="text-sm font-black text-zinc-800">
-                    {bill.month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}
+                    {bill.month.toLocaleDateString(undefined, { month: "short", day: "2-digit", year: "numeric" })}
                   </p>
                   <p className="text-[10px] text-zinc-400 font-medium mt-0.5 flex items-center gap-1">
-                    <Clock className="w-2.5 h-2.5" /> {bill.createdAt && !isNaN(bill.createdAt.getTime()) ? `Issued ${bill.createdAt.toLocaleDateString()}` : "Imported data"}
+                    <Clock className="w-2.5 h-2.5" /> {(bill as any).updatedAt && !isNaN((bill as any).updatedAt.getTime()) ? `Updated ${(bill as any).updatedAt.toLocaleDateString()}` : bill.createdAt && !isNaN(bill.createdAt.getTime()) ? `Updated ${bill.createdAt.toLocaleDateString()}` : "Imported data"}
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-100 text-amber-700 text-[9px] font-black uppercase tracking-wider">
@@ -303,6 +301,18 @@ function PendingBillsDialog({
                   <span>Total</span>
                   <span>{formatCurrency(bill.total)}</span>
                 </div>
+
+                {onPay && (
+                  <div className="pt-3 mt-2 border-t border-zinc-200/50 flex justify-end">
+                    <button
+                      onClick={onPay}
+                      className="px-4 flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold py-1.5 rounded-lg transition-colors shadow-sm active:scale-[0.98]"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      Pay Now
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -326,7 +336,7 @@ function PendingBillsDialog({
   );
 }
 
-function BillRow({ bill, isUnpaid }: { bill: Bill; isUnpaid: boolean }) {
+function BillRow({ bill, isUnpaid, onPay }: { bill: Bill; isUnpaid: boolean; onPay?: () => void }) {
   const [open, setOpen] = useState(isUnpaid);
 
   return (
@@ -345,10 +355,10 @@ function BillRow({ bill, isUnpaid }: { bill: Bill; isUnpaid: boolean }) {
           </div>
           <div className="text-left">
             <p className="text-sm font-bold text-zinc-800 leading-none">
-              {bill.month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}
+              {bill.month.toLocaleDateString(undefined, { month: "short", day: "2-digit", year: "numeric" })}
             </p>
             <p className="text-[10px] text-zinc-400 font-medium mt-0.5 flex items-center gap-1">
-              <Clock className="w-2.5 h-2.5" /> {bill.createdAt && !isNaN(bill.createdAt.getTime()) ? bill.createdAt.toLocaleDateString() : "Imported data"}
+              <Clock className="w-2.5 h-2.5" /> {(bill as any).updatedAt && !isNaN((bill as any).updatedAt.getTime()) ? `Updated ${(bill as any).updatedAt.toLocaleDateString()}` : bill.createdAt && !isNaN(bill.createdAt.getTime()) ? `Updated ${bill.createdAt.toLocaleDateString()}` : "Imported data"}
             </p>
           </div>
         </div>
@@ -401,6 +411,21 @@ function BillRow({ bill, isUnpaid }: { bill: Bill; isUnpaid: boolean }) {
               <span>Total</span>
               <span>{formatCurrency(bill.total)}</span>
             </div>
+            
+            {isUnpaid && onPay && (
+              <div className="pt-3 mt-1 flex justify-end">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPay();
+                  }}
+                  className="px-4 flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold py-1.5 rounded-lg transition-colors shadow-sm active:scale-[0.98]"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  Pay Now
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -430,8 +455,8 @@ export function RenterPortalClient({
   unpaidBills, paidBills, messenger, viber, paymentChannels = [],
   allowRequests,
 }: Props) {
-  const unpaidParsed = unpaidBills.map(b => ({ ...b, month: new Date(b.month), createdAt: b.createdAt ? new Date(b.createdAt) : null }));
-  const paidParsed = paidBills.map(b => ({ ...b, month: new Date(b.month), createdAt: b.createdAt ? new Date(b.createdAt) : null }));
+  const unpaidParsed = unpaidBills.map(b => ({ ...b, month: new Date(b.month), createdAt: b.createdAt ? new Date(b.createdAt) : null, updatedAt: (b as any).updatedAt ? new Date((b as any).updatedAt) : null }));
+  const paidParsed = paidBills.map(b => ({ ...b, month: new Date(b.month), createdAt: b.createdAt ? new Date(b.createdAt) : null, updatedAt: (b as any).updatedAt ? new Date((b as any).updatedAt) : null }));
   const nextDate = nextBillingDate ? new Date(nextBillingDate) : null;
   const isUrgent = daysUntilBilling !== null && daysUntilBilling <= 3;
 
@@ -458,7 +483,7 @@ export function RenterPortalClient({
   const handleCloseDialog = () => {
     try {
       localStorage.setItem(DIALOG_KEY, Date.now().toString());
-    } catch {}
+    } catch { }
     setDialogOpen(false);
   };
 
@@ -492,7 +517,7 @@ export function RenterPortalClient({
 
     const handleTouchMove = (e: TouchEvent) => {
       if (!isPulling.current || refreshing) return;
-      
+
       const y = e.touches[0].clientY;
       const distance = y - startY.current;
 
@@ -513,7 +538,7 @@ export function RenterPortalClient({
         setPullProgress(60);
 
         await refreshRenterData(renterId);
-        
+
         setRefreshing(false);
         pullDist.current = 0;
         setPullProgress(0);
@@ -545,37 +570,31 @@ export function RenterPortalClient({
 
   return (
     <div className="min-h-screen bg-[#eaebed] text-zinc-900 font-sans antialiased selection:bg-purple-100 selection:text-purple-700 relative overflow-hidden">
-      
+
       {/* Pull to refresh indicator */}
-      <div 
+      <div
         className="absolute top-0 left-0 right-0 flex justify-center items-end overflow-hidden transition-all duration-300 ease-out"
-        style={{ 
+        style={{
           height: `${pullProgress}px`,
           opacity: pullProgress > 10 ? 1 : 0,
           transition: isPulling.current ? 'none' : undefined
         }}
       >
         <div className="pb-4 text-zinc-500">
-          <Loader2 
-            className={`w-6 h-6 ${refreshing ? "animate-spin" : ""}`} 
-            style={{ transform: `rotate(${pullProgress * 5}deg)` }} 
+          <Loader2
+            className={`w-6 h-6 ${refreshing ? "animate-spin" : ""}`}
+            style={{ transform: `rotate(${pullProgress * 5}deg)` }}
           />
         </div>
       </div>
 
-      <div 
-        className="px-4 pb-4 pt-6 md:p-6 md:pt-8 min-h-screen transition-all duration-300 ease-out"
-        style={{
-          transform: `translateY(${pullProgress}px)`,
-          transition: isPulling.current ? 'none' : undefined
-        }}
-      >
-        {/* Pending Bills Dialog */}
+      {/* Pending Bills Dialog */}
       {dialogOpen && unpaidParsed.length > 0 && (
         <PendingBillsDialog
           bills={unpaidParsed as Bill[]}
           totalUnpaid={totalUnpaid}
           onClose={handleCloseDialog}
+          onPay={() => { handleCloseDialog(); setPaymentOpen(true); }}
         />
       )}
 
@@ -584,6 +603,7 @@ export function RenterPortalClient({
         <HowToPayDialog
           channels={paymentChannels}
           onClose={() => setPaymentOpen(false)}
+          contactUrl={messenger ? (messenger.startsWith('http') ? messenger : `https://m.me/${messenger}`) : null}
         />
       )}
 
@@ -594,118 +614,107 @@ export function RenterPortalClient({
         onClose={() => setRequestOpen(false)}
       />
 
-      <div className="max-w-[640px] mx-auto space-y-4">
-        {/* ── HERO: UNIFIED CARD ── */}
-        <div className={`relative overflow-hidden rounded-[24px] p-5 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.06)] border ${isUrgent ? "bg-gradient-to-br from-white/90 to-red-50/60 border-red-100" : "bg-white/90 border-white/80"} backdrop-blur-xl`}>
-          {/* Glow */}
-          <div className={`absolute top-0 right-0 w-56 h-56 rounded-full blur-3xl opacity-20 pointer-events-none ${isUrgent ? "bg-red-400" : "bg-purple-400"} -translate-y-1/3 translate-x-1/3`} />
+      <div
+        className="px-4 pb-4 pt-6 md:p-6 md:pt-8 min-h-screen transition-all duration-300 ease-out"
+        style={{
+          transform: `translateY(${pullProgress}px)`,
+          transition: isPulling.current ? 'none' : undefined
+        }}
+      >
+        <div className="max-w-[640px] mx-auto space-y-6">
+          <div className="relative overflow-hidden rounded-[20px] p-4 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.06)] border bg-white/90 border-white/80 backdrop-blur-xl">
+            <div className="relative z-10 flex flex-col gap-3">
 
-          {/* Top row: Avatar + Name / Countdown */}
-          <div className="relative z-10 flex items-center justify-between gap-4 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-zinc-900 flex items-center justify-center text-white text-lg font-black shadow-md shrink-0">
-                {renterName.charAt(0).toUpperCase()}
+              {/* Header + Stats Inline */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-[10px] bg-zinc-900 flex items-center justify-center text-white text-sm font-black shadow-sm shrink-0">
+                    {renterName.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="flex flex-col justify-center">
+                    <h1 className="text-[15px] font-black tracking-tight text-zinc-900 leading-none">{renterName}</h1>
+                    <p className="text-[10px] text-zinc-400 font-medium mt-1 flex items-center gap-1">
+                      <Home className="w-3 h-3 text-zinc-300" /> {propertyName}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Compact Stats */}
+                <div className="flex items-center gap-3.5 bg-zinc-50/80 border border-zinc-100 rounded-xl px-3.5 py-2 shrink-0 mt-0.5">
+                  <div className="flex flex-col items-center">
+                    <span className="text-[8px] font-bold text-zinc-400 uppercase tracking-widest">Day</span>
+                    <span className="text-[14px] font-black text-zinc-800 leading-none mt-1">{billingDay || "—"}</span>
+                  </div>
+                  <div className="w-px h-6 bg-zinc-200" />
+                  <div className="flex flex-col items-center">
+                    <span className="text-[8px] font-bold text-amber-500 uppercase tracking-widest">Unpaid</span>
+                    <span className="text-[14px] font-black text-amber-600 leading-none mt-1">{unpaidParsed.length}</span>
+                  </div>
+                  <div className="w-px h-6 bg-zinc-200" />
+                  <div className="flex flex-col items-center">
+                    <span className="text-[8px] font-bold text-emerald-500 uppercase tracking-widest">Paid</span>
+                    <span className="text-[14px] font-black text-emerald-600 leading-none mt-1">{paidParsed.length}</span>
+                  </div>
+                </div>
               </div>
-              <div>
-                <h1 className="text-lg font-black tracking-tight text-zinc-900 leading-none">{renterName}</h1>
-                <p className="text-[11px] text-zinc-400 font-medium mt-1 flex items-center gap-1">
-                  <Home className="w-3 h-3" /> {propertyName}
-                </p>
+
+              {/* UTILITIES CHART */}
+              <div className="pt-2 border-t border-zinc-100/80">
+                <UtilityChart bills={[...unpaidParsed, ...paidParsed] as Bill[]} />
               </div>
             </div>
-
-            {/* Next invoice date badge */}
-            {daysUntilBilling !== null && (
-              <div className="flex flex-col items-end justify-center">
-                <span className={`text-xl sm:text-2xl font-black tabular-nums leading-none tracking-tight ${isUrgent ? "text-red-500 drop-shadow-sm" : "text-zinc-900"}`}>
-                  {formatTimeLeft(daysUntilBilling)}
-                </span>
-                <span className="text-[9px] font-bold uppercase tracking-widest text-zinc-400 mt-1.5">
-                  Next Invoice
-                </span>
-              </div>
-            )}
           </div>
 
-          {/* Stat pills row */}
-          <div className="relative z-10 flex items-center justify-between bg-zinc-50/50 border border-zinc-100 rounded-[16px] py-3 px-1 mb-3">
-            <div className="flex flex-col items-center flex-1">
-              <p className="text-[8px] font-bold text-zinc-400 uppercase tracking-widest mb-0.5">Billing Day</p>
-              <p className="text-base font-black text-zinc-800 tabular-nums leading-none">{billingDay || "—"}</p>
+          {/* ── UNPAID BILLS ── */}
+          {unpaidParsed.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 px-1">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+                <h2 className="text-xs font-black text-zinc-700 tracking-tight uppercase">Pending Bills</h2>
+                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[8px] font-black uppercase tracking-wider">{unpaidParsed.length}</span>
+              </div>
+              <div className="space-y-2">
+                {unpaidParsed.map(bill => (
+                  <BillRow key={bill.id} bill={bill as Bill} isUnpaid={true} onPay={() => setPaymentOpen(true)} />
+                ))}
+              </div>
             </div>
-            
-            <div className="w-px h-6 bg-zinc-200" />
-            
-            <div className="flex flex-col items-center flex-1">
-              <p className="text-[8px] font-bold text-amber-500 uppercase tracking-widest mb-0.5">Pending</p>
-              <p className="text-base font-black text-amber-600 tabular-nums leading-none">{unpaidParsed.length}</p>
-            </div>
-            
-            <div className="w-px h-6 bg-zinc-200" />
-            
-            <div className="flex flex-col items-center flex-1">
-              <p className="text-[8px] font-bold text-emerald-500 uppercase tracking-widest mb-0.5">Paid</p>
-              <p className="text-base font-black text-emerald-600 tabular-nums leading-none">{paidParsed.length}</p>
-            </div>
-          </div>
-          
-          {/* ── UTILITIES CHART ── */}
-          <div className="relative z-10 mt-2">
-            <UtilityChart bills={[...unpaidParsed, ...paidParsed] as Bill[]} />
-          </div>
+          )}
 
-        </div>
+          {/* ── ALL CLEAR ── */}
+          {/* Intentionally hidden per user request */}
 
-        {/* ── UNPAID BILLS ── */}
-        {unpaidParsed.length > 0 && (
-          <div className="space-y-2">
+          {/* ── BILLING HISTORY ── */}
+          <div className="space-y-2 pb-8">
             <div className="flex items-center gap-2 px-1">
-              <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
-              <h2 className="text-xs font-black text-zinc-700 tracking-tight uppercase">Pending Bills</h2>
-              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[8px] font-black uppercase tracking-wider">{unpaidParsed.length}</span>
+              <Receipt className="w-3.5 h-3.5 text-zinc-400" />
+              <h2 className="text-xs font-black text-zinc-700 tracking-tight uppercase">Billing History</h2>
+              <span className="px-2 py-0.5 rounded-full bg-zinc-200/60 text-zinc-500 text-[8px] font-black uppercase tracking-wider">{paidParsed.length}</span>
             </div>
             <div className="space-y-2">
-              {unpaidParsed.map(bill => (
-                <BillRow key={bill.id} bill={bill as Bill} isUnpaid={true} />
-              ))}
+              {paidParsed.length > 0 ? (
+                paidParsed.map(bill => (
+                  <BillRow key={bill.id} bill={bill as Bill} isUnpaid={false} />
+                ))
+              ) : (
+                <div className="bg-white/80 backdrop-blur-xl border border-white/80 rounded-[20px] p-6 text-center">
+                  <p className="text-xs font-semibold text-zinc-400">No billing history yet.</p>
+                </div>
+              )}
             </div>
           </div>
-        )}
-
-        {/* ── ALL CLEAR ── */}
-        {/* Intentionally hidden per user request */}
-
-        {/* ── BILLING HISTORY ── */}
-        <div className="space-y-2 pb-8">
-          <div className="flex items-center gap-2 px-1">
-            <Receipt className="w-3.5 h-3.5 text-zinc-400" />
-            <h2 className="text-xs font-black text-zinc-700 tracking-tight uppercase">Billing History</h2>
-            <span className="px-2 py-0.5 rounded-full bg-zinc-200/60 text-zinc-500 text-[8px] font-black uppercase tracking-wider">{paidParsed.length}</span>
-          </div>
-          <div className="space-y-2">
-            {paidParsed.length > 0 ? (
-              paidParsed.map(bill => (
-                <BillRow key={bill.id} bill={bill as Bill} isUnpaid={false} />
-              ))
-            ) : (
-              <div className="bg-white/80 backdrop-blur-xl border border-white/80 rounded-[20px] p-6 text-center">
-                <p className="text-xs font-semibold text-zinc-400">No billing history yet.</p>
-              </div>
-            )}
-          </div>
-        </div>
         </div>
       </div>
 
       {/* ── FLOATING ACTION MENU ── */}
       {/* Backdrop overlay when open */}
       {fabOpen && (
-        <div 
+        <div
           className="fixed inset-0 bg-black/5 backdrop-blur-[2px] z-40 transition-opacity duration-300"
           onClick={() => setFabOpen(false)}
         />
       )}
-      
+
       <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">
         <div
           className={`flex flex-col items-end gap-3 mb-4 transition-all duration-300 origin-bottom ${fabOpen ? "opacity-100 scale-100 translate-y-0" : "opacity-0 scale-90 translate-y-8 pointer-events-none"}`}

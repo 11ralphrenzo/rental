@@ -27,4 +27,5 @@ export type Bill = {
   total: number;
   status: BillStatus;
   createdAt: Date;
+  updatedAt?: Date;
 };

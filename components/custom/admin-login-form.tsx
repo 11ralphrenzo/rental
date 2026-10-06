@@ -12,7 +12,7 @@ function AdminLoginForm() {
 
   useEffect(() => {
     if (isAuthenticated) {
-      router.replace("/admin/properties");
+      router.replace("/admin");
     }
   }, [isAuthenticated, router]);
 
@@ -30,7 +30,7 @@ function AdminLoginForm() {
         type: "1"
       });
       toast.success("Welcome back!");
-      router.replace("/admin/properties");
+      router.replace("/admin");
     } catch (err: any) {
       toast.dismiss();
       toast.error(err.message || "Google login failed.");

@@ -25,8 +25,9 @@ interface DrawerDialogProps {
   className?: string;
   isOpen?: boolean;
   trigger?: React.ReactNode;
-  title?: string;
+  title?: React.ReactNode;
   description?: string;
+  headerRight?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
   side?: DrawerSide;
@@ -41,6 +42,7 @@ export const DrawerDialog: React.FC<DrawerDialogProps> = ({
   trigger,
   title,
   description,
+  headerRight,
   children,
   footer,
   side = "right",
@@ -80,12 +82,15 @@ export const DrawerDialog: React.FC<DrawerDialogProps> = ({
         }}
       >
         <DialogContent className={cn("w-fit", className)}>
-          <DialogHeader>
-            {title && <DialogTitle>{title}</DialogTitle>}
-            {description && (
-              <DialogDescription>{description}</DialogDescription>
-            )}
-          </DialogHeader>
+          <div className="flex w-full items-center justify-between pr-12 pt-2">
+            <DialogHeader className="text-left !text-left flex-1">
+              {title && <DialogTitle className="text-left !text-left">{title}</DialogTitle>}
+              {description && (
+                <DialogDescription className="text-left !text-left">{description}</DialogDescription>
+              )}
+            </DialogHeader>
+            {headerRight && <div className="shrink-0">{headerRight}</div>}
+          </div>
           {children}
         </DialogContent>
       </Dialog>
@@ -95,10 +100,13 @@ export const DrawerDialog: React.FC<DrawerDialogProps> = ({
   return (
     <Drawer open={open} onOpenChange={setOpen} onClose={onClose}>
       <DrawerContent className={cn(drawerSizeClass, className)}>
-        <DrawerHeader className="text-left">
-          {title && <DrawerTitle>{title}</DrawerTitle>}
-          {description && <DrawerDescription>{description}</DrawerDescription>}
-        </DrawerHeader>
+        <div className="flex w-full items-center justify-between pr-12 pt-2">
+          <DrawerHeader className="text-left !text-left flex-1">
+            {title && <DrawerTitle className="text-left !text-left">{title}</DrawerTitle>}
+            {description && <DrawerDescription className="text-left !text-left">{description}</DrawerDescription>}
+          </DrawerHeader>
+          {headerRight && <div className="shrink-0">{headerRight}</div>}
+        </div>
 
         {children}
 

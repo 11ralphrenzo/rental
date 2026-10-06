@@ -25,6 +25,7 @@ import {
 import { Download, Eye, FilePlus, Pencil, Save, Trash2, ReceiptText, Calendar, Zap, Home } from "lucide-react";
 import { downloadBillPdf, viewBillPdf } from "@/lib/generate-bill-pdf";
 import { useCallback, useEffect, useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { Controller, useForm, useWatch, useFieldArray } from "react-hook-form";
 import { toast } from "sonner";
 import useBillModal from "./hooks/useBillModal";
@@ -41,6 +42,7 @@ import { Bill } from "@/models/bill";
 import { BillStatus } from "@/lib/enum";
 
 export default function Page() {
+  const router = useRouter();
   const {
     register,
     handleSubmit,
@@ -90,6 +92,70 @@ export default function Page() {
     close,
     getResources,
   } = useBillModal();
+
+  const handleRenterSelect = useCallback(async (e: string, isAddingLocal: boolean) => {
+    setValue("renterId", e, { shouldValidate: true });
+    const renter = renters?.find((r) => r.id === String(e));
+    if (renter && renter.property) {
+      if (renter.property.monthly) setValue("rent", renter.property.monthly);
+      if (renter.billing_day) {
+        const d = new Date();
+        d.setDate(renter.billing_day);
+        setValue("month", d);
+      }
+    }
+
+    if (isAddingLocal && e && masterUtilities) {
+      setIsLoadingLatestBill(true);
+      try {
+        const latestBill = await GetLatestBillByRenter(String(e));
+        const newUtilities = masterUtilities.map(mu => {
+          const latestUtil = latestBill?.utilities?.find(u => u.utilityId === mu.id);
+          return {
+            utilityId: mu.id,
+            name: mu.name,
+            rate: mu.rate,
+            unit: mu.unit || '',
+            prev: latestUtil?.curr || 0,
+            curr: 0,
+            total: 0
+          };
+        });
+        replace(newUtilities);
+      } catch {
+        // ignore
+      } finally {
+        setIsLoadingLatestBill(false);
+      }
+    }
+  }, [setValue, renters, masterUtilities, replace]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const action = params.get("action");
+      const urlRenterId = params.get("renterId");
+
+      if (action === "new" && urlRenterId) {
+        if (!isAdding && renters && masterUtilities) {
+          openAdd();
+        }
+      }
+    }
+  }, [isAdding, openAdd, renters, masterUtilities]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const action = params.get("action");
+      const urlRenterId = params.get("renterId");
+
+      if (action === "new" && urlRenterId && isAdding && renters && masterUtilities) {
+        handleRenterSelect(urlRenterId, true);
+        router.replace("/admin/bills");
+      }
+    }
+  }, [isAdding, renters, masterUtilities, handleRenterSelect, router]);
 
   const rent = useWatch({ control, name: "rent" });
   const watchedCustomCharges = useWatch({ control, name: "customCharges" });
@@ -457,10 +523,60 @@ export default function Page() {
             setSelectedBill(null);
             if (isAdding) close();
           }}
-          title={
-            selectedBill
-              ? `Edit Bill`
-              : "Add New Bill"
+          title={selectedBill ? `Edit Bill` : "Add New Bill"}
+          headerRight={
+            !isAdding && selectedBill ? (
+              <div className="flex items-center gap-2 bg-white/50 backdrop-blur-md border border-zinc-200/60 p-1 rounded-full shadow-[0_2px_10px_-4px_rgba(0,0,0,0.05)]">
+                <button
+                  type="button"
+                  className="w-7 h-7 flex items-center justify-center rounded-full bg-transparent text-zinc-500 hover:bg-white hover:text-zinc-900 hover:shadow-sm hover:ring-1 ring-zinc-200/50 transition-all group"
+                  onClick={() => viewBillPdf(selectedBill)}
+                  title="View PDF"
+                >
+                  <Eye className="w-3.5 h-3.5 transition-transform group-hover:scale-110" />
+                </button>
+                <button
+                  type="button"
+                  className="w-7 h-7 flex items-center justify-center rounded-full bg-transparent text-zinc-500 hover:bg-white hover:text-zinc-900 hover:shadow-sm hover:ring-1 ring-zinc-200/50 transition-all group"
+                  onClick={() => downloadBillPdf(selectedBill)}
+                  title="Download PDF"
+                >
+                  <Download className="w-3.5 h-3.5 transition-transform group-hover:scale-110" />
+                </button>
+                
+                <div className="w-px h-3.5 bg-zinc-200/60 mx-0.5" />
+
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <button
+                      type="button"
+                      className="w-7 h-7 flex items-center justify-center rounded-full bg-transparent text-red-400 hover:bg-red-50 hover:text-red-600 hover:shadow-sm hover:ring-1 ring-red-100 transition-all group"
+                      disabled={isSubmitting}
+                      title="Delete Bill"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 transition-transform group-hover:scale-110" />
+                    </button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent className="rounded-[24px]">
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        This will permanently delete this bill. This action cannot be undone.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel className="rounded-full font-bold text-xs">Cancel</AlertDialogCancel>
+                      <AlertDialogAction 
+                        onClick={() => onDelete(selectedBill)}
+                        className="rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm"
+                      >
+                        Delete Bill
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              </div>
+            ) : null
           }
           description="Fill out the bill details below."
         >
@@ -483,41 +599,9 @@ export default function Page() {
                       rules={{ required: "Renter is required." }}
                       render={({ field }) => (
                         <Select 
-                          onValueChange={async (e) => {
+                          onValueChange={(e) => {
                             field.onChange(e);
-                            const renter = renters?.find((r) => r.id === String(e));
-                            if (renter && renter.property) {
-                              if (renter.property.monthly) setValue("rent", renter.property.monthly);
-                              if (renter.billing_day) {
-                                const d = new Date();
-                                d.setDate(renter.billing_day);
-                                setValue("month", d);
-                              }
-                            }
-  
-                            if (isAdding && e && masterUtilities) {
-                              setIsLoadingLatestBill(true);
-                              try {
-                                const latestBill = await GetLatestBillByRenter(String(e));
-                                const newUtilities = masterUtilities.map(mu => {
-                                  const latestUtil = latestBill?.utilities?.find(u => u.utilityId === mu.id);
-                                  return {
-                                    utilityId: mu.id,
-                                    name: mu.name,
-                                    rate: mu.rate,
-                                    unit: mu.unit || '',
-                                    prev: latestUtil?.curr || 0,
-                                    curr: 0,
-                                    total: 0
-                                  };
-                                });
-                                replace(newUtilities);
-                              } catch {
-                                // ignore
-                              } finally {
-                                setIsLoadingLatestBill(false);
-                              }
-                            }
+                            handleRenterSelect(String(e), isAdding);
                           }}
                           defaultValue={field.value}
                           disabled={!isAdding && !!selectedBill}
@@ -695,73 +779,23 @@ export default function Page() {
                 )}
               </div>
 
-              <div className="bg-zinc-900 text-white p-4 rounded-[20px] flex justify-between items-center shadow-md">
-                <span className="text-xs font-bold uppercase tracking-wider text-zinc-300">Grand Total</span>
-                <span className="text-xl font-black">{formatCurrency(grandTotal ?? 0)}</span>
-              </div>
+
               
-              {!isAdding && selectedBill && (
-                <div className="grid grid-cols-2 gap-3 pt-2">
-                  <button
-                    type="button"
-                    className="flex items-center justify-center gap-2 py-2.5 bg-white border border-zinc-200 text-zinc-700 hover:text-zinc-900 hover:bg-zinc-50 font-bold text-xs rounded-full transition-all"
-                    onClick={() => downloadBillPdf(selectedBill)}
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download PDF
-                  </button>
-                  <button
-                    type="button"
-                    className="flex items-center justify-center gap-2 py-2.5 bg-white border border-zinc-200 text-zinc-700 hover:text-zinc-900 hover:bg-zinc-50 font-bold text-xs rounded-full transition-all"
-                    onClick={() => viewBillPdf(selectedBill)}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    View PDF
-                  </button>
-                </div>
-              )}
+
             </div>
 
-            <div className="flex space-x-3 p-6 border-t border-zinc-100 bg-white/90 backdrop-blur-md">
-              {!isAdding && selectedBill && (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <button
-                      type="button"
-                      className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs rounded-full border border-red-100 transition-all disabled:opacity-50"
-                      disabled={isSubmitting}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      Delete
-                    </button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent className="rounded-[24px]">
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This will permanently delete this bill. This action cannot be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel className="rounded-full font-bold text-xs">Cancel</AlertDialogCancel>
-                      <AlertDialogAction 
-                        onClick={() => onDelete(selectedBill)}
-                        className="rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm"
-                      >
-                        Delete Bill
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              )}
-
+            <div className="flex items-center justify-between p-4 sm:p-6 border-t border-zinc-100 bg-white/90 backdrop-blur-md">
+              <div className="flex flex-col">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Grand Total</span>
+                <span className="text-lg font-black text-zinc-900">{formatCurrency(grandTotal ?? 0)}</span>
+              </div>
               <button 
-                className={`flex items-center justify-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-xs rounded-full shadow-sm transition-all disabled:opacity-50 ${!isAdding && selectedBill ? 'flex-1' : 'w-full'}`} 
+                className="flex items-center justify-center gap-2 px-6 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-xs rounded-full shadow-sm transition-all disabled:opacity-50" 
                 type="submit" 
                 disabled={isSubmitting || isFieldsDisabled || isLoadingLatestBill}
               >
                 <Save className="w-4 h-4" />
-                {isAdding ? "Save Bill" : "Update Bill"}
+                {isAdding ? "Save" : "Update"}
               </button>
             </div>
           </form>

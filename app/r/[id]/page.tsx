@@ -55,6 +55,7 @@ export default async function RenterPortal({ params }: { params: Promise<{ id: s
         ...data,
         month: data.month?.toDate ? data.month.toDate().toISOString() : data.month,
         createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : data.createdAt,
+        updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : data.updatedAt,
       };
     })
     .sort((a, b) => new Date(b.month).getTime() - new Date(a.month).getTime());
