@@ -38,9 +38,9 @@ export default function AdminDashboardV2() {
   const expectedMonthlyRevenue = occupiedProps.reduce((acc, p) => acc + (p.monthly || 0), 0);
   const occupancyRate = properties.length > 0 ? (occupiedProps.length / properties.length) * 100 : 0;
 
-  const paidBills = bills.filter(b => b.status === 'paid');
-  const overdueBills = bills.filter(b => b.status === 'overdue');
-  const pendingBills = bills.filter(b => b.status === 'pending');
+  const paidBills = bills.filter(b => b.status === 'PAID');
+  const overdueBills = bills.filter(b => b.status === 'OVERDUE');
+  const pendingBills = bills.filter(b => b.status === 'PENDING');
 
   const totalCollected = paidBills.reduce((acc, b) => acc + (b.total || 0), 0);
 

@@ -67,7 +67,7 @@ async function buildBillPdf(bill: Bill): Promise<jsPDF> {
   doc.text("INVOICE", 14, 24);
 
   // ─── Status Badge ──────────────────────────────────────────────────
-  const isPaid = bill.status === "paid";
+  const isPaid = bill.status === "PAID";
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   if (isPaid) {
