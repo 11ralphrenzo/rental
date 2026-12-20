@@ -1,571 +1,563 @@
 "use client";
 
-import { DrawerDialog } from "@/components/reusable/def-drawer-dialog";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { formatDate, getDuration, handleAxiosError, toOrdinal } from "@/lib/utils";
-import { CirclePlus, Pencil, Save, Trash2, User, Home, Calendar, Clock, Lock } from "lucide-react";
-import { useCallback, useEffect, useState, useMemo } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import useRenterModal from "./hooks/useRenterModal";
-import { Renter } from "@/models/renter";
+import {
+  AlertCircle,
+  CirclePlus,
+  Download,
+  LayoutGrid,
+  List,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
+import { format } from "date-fns";
 import {
   DeleteRenter,
   GetAllRenters,
   SaveRenter,
   UpdateRenter,
 } from "@/services/renter-service";
-import crypto from "crypto";
-import { DefDatePicker } from "@/components/reusable/def-date-picker";
+import { GetAllProperties, UpdateProperty } from "@/services/property-service";
+import { GetAllBills } from "@/services/bills-service";
+import { Renter } from "@/models/renter";
+import { Property } from "@/models/property";
+import { Bill } from "@/models/bill";
+import { cn, handleAxiosError } from "@/lib/utils";
+import { useAlertDialog } from "@/context/AlertDialogContext";
+import { card, peso, plural, saveCsv, toDate } from "../components/dashboard-utils";
+import { Chip, Filter, Empty, Placeholder, Section, StatTile } from "../components/shared";
+import { unique } from "../components/grouping";
+import RenterForm, { RenterValues } from "./components/renter-form";
+import { RenterGrid, RenterTable } from "./components/renter-list";
+import { describeRenter, RenterRow } from "./components/renter-info";
+
+const VIEW_KEY = "renters_view";
+const GROUP_KEY = "renters_group_by";
+
+const GROUPINGS = [
+  { value: "none", label: "No grouping" },
+  { value: "group", label: "By group" },
+  { value: "unit", label: "By unit" },
+  { value: "status", label: "By status" },
+];
+
+const SORTS = [
+  { value: "name", label: "Name" },
+  { value: "billing", label: "Next billing" },
+  { value: "balance", label: "Most unpaid" },
+  { value: "newest", label: "Newest first" },
+];
+
+const byName = (a: RenterRow, b: RenterRow) =>
+  (a.renter.name || "").localeCompare(b.renter.name || "", undefined, { numeric: true });
+
+const compare: Record<string, (a: RenterRow, b: RenterRow) => number> = {
+  name: byName,
+  billing: (a, b) =>
+    (a.nextBilling?.getTime() ?? Infinity) - (b.nextBilling?.getTime() ?? Infinity) || byName(a, b),
+  balance: (a, b) => (b.balance ?? 0) - (a.balance ?? 0) || byName(a, b),
+  newest: (a, b) => (b.start?.getTime() ?? 0) - (a.start?.getTime() ?? 0) || byName(a, b),
+};
+
+const FILTERS: { value: string; label: string; matches: (row: RenterRow) => boolean }[] = [
+  { value: "all", label: "All", matches: () => true },
+  { value: "active", label: "Active", matches: (r) => r.active },
+  { value: "inactive", label: "Inactive", matches: (r) => !r.active },
+  { value: "owing", label: "Unpaid", matches: (r) => (r.balance ?? 0) > 0 },
+  { value: "unbilled", label: "Not billed", matches: (r) => r.active && r.billedThisMonth === false },
+  { value: "lease", label: "Lease ending", matches: (r) => !!r.lease },
+];
+
+// The section a renter belongs under
+const sectionOf = (row: RenterRow, groupBy: string) => {
+  if (groupBy === "group") return row.unit?.group || "Ungrouped";
+  if (groupBy === "unit") return row.unit?.name || "No unit";
+  return row.active ? "Active" : "Inactive";
+};
+const LAST = ["Ungrouped", "No unit", "Inactive"];
+
+const saved = (key: string) =>
+  // This page only renders in the browser (the admin layout sees to that)
+  typeof window === "undefined" ? null : localStorage.getItem(key);
 
 export default function Page() {
-  const {
-    register,
-    handleSubmit,
-    formState: { errors, isSubmitting },
-    reset,
-    control,
-  } = useForm<Renter>({
-    defaultValues: {
-      pin_hash: crypto.randomBytes(2).toString("hex").toUpperCase(),
-      active: true,
-    },
-  });
-  const [renters, setRenters] = useState<Renter[] | undefined>(undefined);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [refreshKey, setRefreshKey] = useState(0);
-  
-  const [filterProperty, setFilterProperty] = useState<string>("all");
-  const [filterStatus, setFilterStatus] = useState<string>("all");
-  const [groupBy, setGroupBy] = useState<"none" | "property" | "status">("status");
+  const { show } = useAlertDialog();
 
-  const {
-    properties,
-    selectedRenter,
-    setSelectedRenter,
-    isAdding,
-    setIsAdding,
-    openAdd,
-    openEdit,
-    close,
-    getResources,
-  } = useRenterModal();
+  // null = not loaded yet, which is not the same as "none"
+  const [renters, setRenters] = useState<Renter[] | null>(null);
+  const [properties, setProperties] = useState<Property[] | null>(null);
+  const [bills, setBills] = useState<Bill[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(true);
+  const [form, setForm] = useState<Partial<Renter> | null>(null);
+
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [unitId, setUnitId] = useState("all");
+  const [sort, setSort] = useState("name");
+  const [view, setView] = useState(() => (saved(VIEW_KEY) === "table" ? "table" : "grid"));
+  const [groupBy, setGroupBy] = useState(() =>
+    GROUPINGS.some((g) => g.value === saved(GROUP_KEY)) ? saved(GROUP_KEY)! : "group",
+  );
+
+  const load = useCallback(async () => {
+    const results = await Promise.allSettled([
+      GetAllRenters().then((res) => setRenters(res.data)),
+      GetAllProperties().then((res) => setProperties(res.data)),
+      GetAllBills().then((res) => setBills(res.data)),
+    ]);
+    setFailed(results.some((r) => r.status === "rejected"));
+    setRefreshing(false);
+  }, []);
 
   useEffect(() => {
-    if (selectedRenter || isAdding) return;
-    const getData = async () => {
-      setIsLoading(true);
-      try {
-        const response = await GetAllRenters();
-        if (response) setRenters(response.data);
-      } catch (error) {
-        handleAxiosError(error, "Failed to load renters.");
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    getData();
-  }, [selectedRenter, isAdding, refreshKey]);
+    // State is only set once the requests answer, not during the effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    load();
+  }, [load]);
 
-  const filteredRenters = useMemo(() => {
-    if (!renters) return [];
-    return renters.filter((r) => {
-      if (filterProperty !== "all") {
-        if (filterProperty === "none" && r.propertyId) return false;
-        if (filterProperty !== "none" && r.propertyId !== filterProperty) return false;
-      }
-      if (filterStatus !== "all") {
-        const isActive = r.active !== false;
-        if (filterStatus === "active" && !isActive) return false;
-        if (filterStatus === "inactive" && isActive) return false;
-      }
-      return true;
-    });
-  }, [renters, filterProperty, filterStatus]);
+  const refresh = () => {
+    setRefreshing(true);
+    load();
+  };
 
-  const groupedRenters = useMemo(() => {
-    if (groupBy === "none") return { "All Renters": filteredRenters };
+  const changeView = (next: string) => {
+    setView(next);
+    localStorage.setItem(VIEW_KEY, next);
+  };
+  const changeGroupBy = (next: string) => {
+    setGroupBy(next);
+    localStorage.setItem(GROUP_KEY, next);
+  };
 
-    const groups: Record<string, Renter[]> = {};
-    filteredRenters.forEach((r) => {
-      let key = "Unknown";
-      if (groupBy === "property") {
-        key = r.property?.name || "No Property";
-      } else if (groupBy === "status") {
-        key = r.active !== false ? "Active" : "Inactive";
-      }
-
-      if (!groups[key]) groups[key] = [];
-      groups[key].push(r);
-    });
-    return groups;
-  }, [filteredRenters, groupBy]);
-
-  useEffect(() => {
-    if (selectedRenter) {
-      reset(selectedRenter);
-    } else {
-      reset({ pin_hash: crypto.randomBytes(2).toString("hex").toUpperCase(), active: true });
-      getResources();
-    }
-  }, [reset, selectedRenter, isAdding, getResources]);
-
-  const onSubmit = async (data: Renter) => {
-    toast.loading(`${isAdding ? "Saving" : "Updating"} renter details...`);
+  const setUnitStatus = async (unit: Property, status: NonNullable<Property["status"]>) => {
     try {
-      const response = isAdding
-        ? await SaveRenter(data)
-        : await UpdateRenter(data);
-      toast.dismiss();
-      if (response) {
-        toast.success(
-          `Renter details ${isAdding ? "saved" : "updated"} successfully.`,
-        );
-
-        if (isAdding) {
-          setIsAdding(false);
-        }
-        setSelectedRenter(null);
-      }
+      // The server leaves every field that isn't sent as it was
+      const res = await UpdateProperty({ id: unit.id, status } as Property);
+      setProperties((list) => list?.map((p) => (p.id === res.data.id ? res.data : p)) ?? null);
+      toast.success(`${unit.name} marked ${status.toLowerCase()}.`);
     } catch (err) {
-      toast.dismiss();
-      handleAxiosError(
-        err,
-        `Failed to ${isAdding ? "save" : "update"} renter details.`,
-      );
+      handleAxiosError(err, "Failed to change the unit's status.");
     }
   };
 
-  const onDelete = useCallback(async (data: Renter) => {
-    toast.loading(`Deleting renter details...`);
-    try {
-      const response = await DeleteRenter(data.id);
-      toast.dismiss();
-      if (response) {
-        toast.success(`Renter details deleted successfully.`);
-        setSelectedRenter(null);
-        setRefreshKey(k => k + 1);
-      }
-    } catch (err) {
-      toast.dismiss();
-      handleAxiosError(err, `Failed to delete renter details.`);
+  /** After a change to who lives where, offer to bring the units' status in line */
+  const offerUnitStatus = (list: Renter[], ...unitIds: (string | undefined)[]) => {
+    for (const id of new Set(unitIds)) {
+      const unit = properties?.find((p) => p.id === id);
+      if (!unit) continue;
+      const lived = list.some((r) => r.propertyId === id && r.active !== false);
+      const next = lived && unit.status !== "Occupied" ? "Occupied"
+        : !lived && unit.status === "Occupied" ? "Available"
+        : null;
+      if (!next) continue;
+      toast(`${unit.name} ${lived ? "now has a renter" : "has no renter"}.`, {
+        duration: 10000,
+        action: { label: `Mark ${next.toLowerCase()}`, onClick: () => setUnitStatus(unit, next) },
+      });
     }
-  }, [setSelectedRenter]);
+  };
+
+  // Saved changes are applied to the list directly instead of downloading it again
+  const update = async (renter: Renter, changes: Partial<Renter>) => {
+    const res = await UpdateRenter({ ...changes, id: renter.id } as Renter);
+    const next = (renters ?? []).map((r) => (r.id === renter.id ? { ...r, ...res.data } : r));
+    setRenters(next);
+    return next;
+  };
+
+  const save = async (values: RenterValues) => {
+    const existing = renters?.find((r) => r.id === form?.id);
+    try {
+      const data = values as unknown as Renter;
+      let next: Renter[];
+      if (existing) {
+        next = await update(existing, data);
+      } else {
+        const res = await SaveRenter(data);
+        next = [...(renters ?? []), res.data];
+        setRenters(next);
+      }
+      setForm(null);
+      toast.success(`Renter ${existing ? "updated" : "saved"} successfully.`);
+      offerUnitStatus(next, values.propertyId, existing?.propertyId);
+    } catch (err) {
+      handleAxiosError(err, `Failed to ${existing ? "update" : "save"} renter.`);
+    }
+  };
+
+  const moveOut = ({ renter, balance, end }: RenterRow) => {
+    // Keep an end date that has already passed; otherwise it ends today
+    const endDate = end && end < new Date() ? end : new Date();
+    show({
+      title: `Move out ${renter.name}?`,
+      description: [
+        `They will be marked inactive with a lease end of ${format(endDate, "MMM d, yyyy")}. Their bills are kept.`,
+        !!balance && `They still have ${peso(balance)} unpaid.`,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      actionLabel: "Move out",
+      onConfirm: async () => {
+        try {
+          const next = await update(renter, { active: false, end_date: endDate.toISOString() as unknown as Date });
+          toast.success(`${renter.name} moved out.`);
+          offerUnitStatus(next, renter.propertyId);
+        } catch (err) {
+          handleAxiosError(err, "Failed to move the renter out.");
+        }
+      },
+    });
+  };
+
+  const reactivate = async ({ renter, end }: RenterRow) => {
+    try {
+      // An end date in the past would immediately flag the lease as over
+      const clearEnd = end && end < new Date();
+      const next = await update(renter, {
+        active: true,
+        ...(clearEnd && { end_date: "" as unknown as Date }),
+      });
+      toast.success(`${renter.name} is active again.`);
+      offerUnitStatus(next, renter.propertyId);
+    } catch (err) {
+      handleAxiosError(err, "Failed to reactivate the renter.");
+    }
+  };
+
+  const confirmDelete = ({ renter, active, balance, billCount }: RenterRow) => {
+    show({
+      title: `Delete ${renter.name}?`,
+      description: [
+        billCount === null
+          ? "Any bills they have will show as “Unknown renter”."
+          : billCount > 0 &&
+            `Their ${plural(billCount, "bill")} will stay, but show as “Unknown renter”${balance ? `, including ${peso(balance)} unpaid` : ""}.`,
+        active && billCount !== 0 && "To keep the history, use Move out instead.",
+        "Their portal link will stop working. This cannot be undone.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      actionLabel: "Delete renter",
+      variant: "destructive",
+      onConfirm: async () => {
+        try {
+          await DeleteRenter(renter.id);
+          const next = (renters ?? []).filter((r) => r.id !== renter.id);
+          setRenters(next);
+          toast.success("Renter deleted successfully.");
+          offerUnitStatus(next, renter.propertyId);
+        } catch (err) {
+          handleAxiosError(err, "Failed to delete renter.");
+        }
+      },
+    });
+  };
+
+  const copyLink = async (renter: Renter) => {
+    const url = `${window.location.origin}/r/${renter.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Portal link copied to clipboard!");
+    } catch {
+      toast.error(`Couldn't copy. The link is ${url}`, { duration: 15000 });
+    }
+  };
+
+  const all = (renters ?? []).map((renter) => describeRenter(renter, properties, bills));
+  const active = all.filter((r) => r.active);
+  const owing = all.filter((r) => (r.balance ?? 0) > 0);
+  const unpaidTotal = owing.reduce((sum, r) => sum + r.balance!, 0);
+  const unbilled = all.filter((r) => r.active && r.billedThisMonth === false);
+  const ending = all.filter((r) => r.lease);
+
+  const needle = search.trim().toLowerCase();
+  // Search and unit narrow the list first, so the chip counts reflect them
+  const searched = all.filter((row) => {
+    if (unitId !== "all" && (unitId === "none" ? !!row.unit : row.renter.propertyId !== unitId)) return false;
+    return `${row.renter.name} ${row.unit?.name ?? ""} ${row.unit?.group ?? ""}`.toLowerCase().includes(needle);
+  });
+  const activeFilter = FILTERS.find((f) => f.value === filter)!;
+  const rows = searched.filter(activeFilter.matches).sort(compare[sort]);
+
+  const sections =
+    groupBy === "none"
+      ? []
+      : unique(rows.map((row) => sectionOf(row, groupBy)))
+          .sort((a, b) => Number(LAST.includes(a)) - Number(LAST.includes(b)))
+          .map((name) => ({ name, items: rows.filter((row) => sectionOf(row, groupBy) === name) }));
+
+  const occupants = new Map<string, string[]>();
+  for (const { renter, active: isActive } of all) {
+    if (!isActive) continue;
+    occupants.set(renter.propertyId, [...(occupants.get(renter.propertyId) ?? []), renter.name]);
+  }
+
+  const filtered = !!needle || unitId !== "all" || filter !== "all";
+  const clearFilters = () => {
+    setSearch("");
+    setUnitId("all");
+    setFilter("all");
+  };
+  const toggle = (next: string) => setFilter(filter === next ? "all" : next);
+
+  const exportCsv = () =>
+    saveCsv("renters", [
+      ["Name", "Unit", "Group", "Status", "Billing day", "Start date", "End date", "Unpaid", "Portal link"],
+      ...rows.map(({ renter, unit, active: isActive, balance }) => {
+        const date = (value: unknown) => {
+          const parsed = toDate(value);
+          return parsed ? format(parsed, "yyyy-MM-dd") : "";
+        };
+        return [
+          renter.name,
+          unit?.name ?? "",
+          unit?.group ?? "",
+          isActive ? "Active" : "Inactive",
+          renter.billing_day ?? "",
+          date(renter.start_date),
+          date(renter.end_date),
+          balance ?? "",
+          `${window.location.origin}/r/${renter.id}`,
+        ];
+      }),
+    ]);
+
+  const actions = {
+    onEdit: setForm,
+    onCopyLink: copyLink,
+    onMoveOut: moveOut,
+    onReactivate: reactivate,
+    onDelete: confirmDelete,
+  };
+
+  const ListView = view === "table" ? RenterTable : RenterGrid;
+  const ready = renters && bills;
 
   return (
-    <div className="min-h-screen bg-[#eaebed] text-zinc-900 font-sans p-4 md:p-8 antialiased selection:bg-purple-100 selection:text-purple-700 -m-4">
-      <div className="max-w-[1520px] mx-auto space-y-6">
-        {/* Header Section */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/90 backdrop-blur-xl border border-white/80 rounded-[24px] p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Renters</h1>
-            <p className="text-xs text-zinc-500 mt-0.5">Manage and track your active and past tenants.</p>
-          </div>
-          
+    <div className="mx-auto w-full max-w-[1520px] space-y-3 pb-4 text-zinc-900">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="mr-auto px-1">
+          <h1 className="text-xl font-black leading-tight tracking-tight">Renters</h1>
+          <p className="text-xs font-medium text-zinc-500">
+            {renters ? plural(renters.length, "renter") : "Your tenants"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={refreshing}
+          aria-label="Refresh"
+          title="Refresh"
+          className="flex size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-60"
+        >
+          <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+        </button>
+        <button
+          type="button"
+          onClick={exportCsv}
+          disabled={rows.length === 0}
+          aria-label="Export these renters as CSV"
+          title="Export these renters as CSV"
+          className="flex size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-40"
+        >
+          <Download className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setForm({})}
+          disabled={!renters || !properties}
+          className="flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-bold text-white hover:bg-zinc-700 disabled:opacity-50"
+        >
+          <CirclePlus className="size-3.5" aria-hidden />
+          Add renter
+        </button>
+      </div>
+
+      {failed && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircle className="size-4" aria-hidden />
+            Some data couldn&apos;t be loaded.
+          </span>
           <button
-            className="flex items-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs rounded-full shadow-sm transition-all disabled:opacity-50"
-            onClick={() => openAdd()}
-            disabled={isLoading && !renters}
+            type="button"
+            onClick={refresh}
+            className="rounded-lg bg-red-800 px-3 py-1 font-bold text-white hover:bg-red-900"
           >
-            <CirclePlus className="w-4 h-4" />
-            Add Renter
+            Try again
           </button>
         </div>
+      )}
 
-        {/* Filters & Grouping Bar */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 backdrop-blur-xl border border-white/80 rounded-[20px] p-4 shadow-sm">
-          
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 flex-1 w-full">
-            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider whitespace-nowrap hidden sm:block">Filter</span>
-            
-            <div className="grid grid-cols-2 sm:flex w-full sm:w-auto gap-2 sm:gap-3">
-              <Select value={filterProperty} onValueChange={setFilterProperty}>
-                <SelectTrigger className="w-full sm:w-auto rounded-xl border-zinc-200/60 bg-white/60 focus:ring-1 text-xs h-9 px-3 min-w-[130px] shadow-sm">
-                  <SelectValue placeholder="All Properties" />
-                </SelectTrigger>
-                <SelectContent className="rounded-xl border-zinc-200/60 shadow-md max-h-[300px]">
-                  <SelectItem value="all" className="text-xs font-bold text-zinc-500">All Properties</SelectItem>
-                  {properties?.map(p => (
-                    <SelectItem key={p.id} value={p.id} className="text-xs font-medium rounded-lg">{p.name}</SelectItem>
-                  ))}
-                  <SelectItem value="none" className="text-xs font-medium rounded-lg">No Property</SelectItem>
-                </SelectContent>
-              </Select>
-  
-              <Select value={filterStatus} onValueChange={setFilterStatus}>
-                <SelectTrigger className="w-full sm:w-auto rounded-xl border-zinc-200/60 bg-white/60 focus:ring-1 text-xs h-9 px-3 min-w-[110px] shadow-sm">
-                  <SelectValue placeholder="All Status" />
-                </SelectTrigger>
-                <SelectContent className="rounded-xl border-zinc-200/60 shadow-md">
-                  <SelectItem value="all" className="text-xs font-bold text-zinc-500">All Status</SelectItem>
-                  <SelectItem value="active" className="text-xs font-medium rounded-lg">Active</SelectItem>
-                  <SelectItem value="inactive" className="text-xs font-medium rounded-lg">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile
+          label="Unpaid balance"
+          value={ready ? peso(unpaidTotal) : null}
+          detail={ready ? `from ${plural(owing.length, "renter")}` : null}
+          failed={failed}
+          active={filter === "owing"}
+          onClick={() => toggle("owing")}
+          dark
+        />
+        <StatTile
+          label="Active renters"
+          value={renters && String(active.length)}
+          detail={renters && `${all.length - active.length} inactive`}
+          failed={failed}
+          active={filter === "active"}
+          onClick={() => toggle("active")}
+        />
+        <StatTile
+          label="Not billed this month"
+          value={ready ? String(unbilled.length) : null}
+          detail={ready ? "active renters" : null}
+          failed={failed}
+          active={filter === "unbilled"}
+          onClick={() => toggle("unbilled")}
+        />
+        <StatTile
+          label="Leases ending"
+          value={renters && String(ending.length)}
+          detail={renters && "ended, or within 60 days"}
+          failed={failed}
+          active={filter === "lease"}
+          onClick={() => toggle("lease")}
+        />
+      </div>
 
-          <div className="h-6 w-px bg-zinc-200 hidden md:block"></div>
-          <div className="h-px w-full bg-zinc-200 block md:hidden"></div>
+      <div className={cn(card, "flex flex-wrap items-center gap-2 p-2")}>
+        <label className="flex h-8 min-w-40 flex-1 items-center gap-1.5 rounded-lg border border-zinc-200 px-2 focus-within:border-zinc-400 sm:max-w-64">
+          <Search className="size-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Name, unit or group"
+            aria-label="Search renters"
+            className="w-full min-w-0 bg-transparent text-base outline-none sm:text-xs"
+          />
+          {search && (
+            <button type="button" onClick={() => setSearch("")} aria-label="Clear search">
+              <X className="size-3.5 text-zinc-400" />
+            </button>
+          )}
+        </label>
 
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 w-full md:w-auto">
-            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider whitespace-nowrap mb-1 sm:mb-0">Group by</span>
-            <Select value={groupBy} onValueChange={(v: any) => setGroupBy(v)}>
-              <SelectTrigger className="w-full sm:w-auto rounded-xl border-zinc-200/60 bg-white/60 focus:ring-1 text-xs h-9 px-3 min-w-[120px] shadow-sm">
-                <SelectValue placeholder="None" />
-              </SelectTrigger>
-              <SelectContent className="rounded-xl border-zinc-200/60 shadow-md">
-                <SelectItem value="none" className="text-xs font-medium rounded-lg">None</SelectItem>
-                <SelectItem value="property" className="text-xs font-medium rounded-lg">Property</SelectItem>
-                <SelectItem value="status" className="text-xs font-medium rounded-lg">Status</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+        <Filter
+          label="Unit"
+          value={unitId}
+          onChange={setUnitId}
+          options={[
+            { value: "all", label: "All units" },
+            ...(properties ?? []).map((p) => ({ value: p.id, label: p.name })),
+            { value: "none", label: "No unit" },
+          ]}
+        />
+        <Filter label="Sort by" value={sort} onChange={setSort} options={SORTS} />
+        <Filter label="Group by" value={groupBy} onChange={changeGroupBy} options={GROUPINGS} />
 
-        {/* Content Section */}
-        <div className="w-full">
-          {isLoading && !renters ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="animate-pulse bg-white/60 rounded-[24px] h-64 border border-white/80 shadow-sm" />
-              ))}
-            </div>
-          ) : renters && renters.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 px-4 text-center bg-white/90 backdrop-blur-xl border border-white/80 rounded-[24px] shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
-              <div className="w-16 h-16 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-400 mb-4 shadow-sm">
-                <User className="w-8 h-8" />
-              </div>
-              <h3 className="text-xl font-bold tracking-tight text-zinc-900 mb-2">No renters found</h3>
-              <p className="text-xs text-zinc-500 max-w-sm mb-6">
-                You haven't added any renters yet. Add a tenant to a property to start tracking.
-              </p>
-              <button
-                onClick={() => openAdd()}
-                className="flex items-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs rounded-full shadow-sm transition-all"
-              >
-                <CirclePlus className="w-4 h-4" />
-                Add New Renter
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-8">
-              {filteredRenters.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-20 px-4 text-center bg-white/90 backdrop-blur-xl border border-white/80 rounded-[24px] shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
-                  <div className="w-16 h-16 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-400 mb-4 shadow-sm">
-                    <User className="w-8 h-8" />
-                  </div>
-                  <h3 className="text-xl font-bold tracking-tight text-zinc-900 mb-2">No renters found</h3>
-                  <p className="text-xs text-zinc-500 max-w-sm mb-6">
-                    No renters match your current filters. Try adjusting them.
-                  </p>
-                </div>
-              ) : Object.entries(groupedRenters)
-                .sort(([nameA], [nameB]) => {
-                  if (groupBy === "status") return nameA === "Active" ? -1 : 1;
-                  return nameA.localeCompare(nameB);
-                })
-                .map(([groupName, groupRenters]) => (
-                <div key={groupName} className="space-y-4">
-                  {groupBy !== "none" && (
-                    <div className="flex items-center gap-3 px-2">
-                      <h2 className="text-lg font-black text-zinc-800 tracking-tight">{groupName}</h2>
-                      <span className="px-2.5 py-0.5 rounded-full bg-zinc-200/50 text-[10px] font-bold text-zinc-500 uppercase tracking-wider">
-                        {groupRenters.length} Renter{groupRenters.length !== 1 ? 's' : ''}
-                      </span>
-                    </div>
-                  )}
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                    {groupRenters.map((renter) => (
-                      <div
-                        key={renter.id}
-                        onClick={() => openEdit(renter)}
-                  className="cursor-pointer bg-white/90 backdrop-blur-xl border border-white/80 rounded-[20px] p-4 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)] flex flex-col justify-between group transition-all hover:shadow-[0_8px_30px_-4px_rgba(0,0,0,0.08)]"
-                >
-                  <div className="flex justify-between items-start mb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-900 shadow-sm shrink-0">
-                        <User className="w-4 h-4 stroke-[2.2]" />
-                      </div>
-                      <div>
-                        <h3 className="font-bold tracking-tight text-zinc-900 line-clamp-1 text-sm">{renter.name}</h3>
-                        <div className="flex items-center gap-1 text-[10px] text-zinc-500 font-semibold mt-0.5">
-                          <Home className="w-3 h-3 text-zinc-400" />
-                          <span>{renter.property?.name || 'No Property'}</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex gap-1.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-                      <button
-                        className="w-7 h-7 rounded-full bg-white border border-zinc-200/60 flex items-center justify-center text-zinc-600 hover:text-zinc-900 shadow-sm transition-all"
-                        title="Copy Portal Link"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const url = `${window.location.origin}/r/${renter.id}`;
-                          navigator.clipboard.writeText(url);
-                          toast.success("Portal link copied to clipboard!");
-                        }}
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-link"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                      </button>
-                      <button
-                        className="w-7 h-7 rounded-full bg-white border border-zinc-200/60 flex items-center justify-center text-zinc-600 hover:text-zinc-900 shadow-sm transition-all"
-                        onClick={(e) => { e.stopPropagation(); openEdit(renter); }}
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-  
-                  <div className="space-y-2 flex-1 p-3 bg-zinc-50/80 border border-zinc-100 rounded-2xl">
-                    <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700">
-                      <span className="flex items-center gap-1.5"><Lock className="w-3 h-3 text-zinc-400" /> PIN Hash</span>
-                      <span className="font-bold font-mono tracking-wider bg-white px-1.5 py-0.5 rounded shadow-sm border border-zinc-100">{renter.pin_hash}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700">
-                      <span className="flex items-center gap-1.5"><Calendar className="w-3 h-3 text-zinc-400" /> Billing Day</span>
-                      <span className="font-semibold">{toOrdinal(renter.billing_day || 0)}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] font-medium text-zinc-700">
-                      <span className="flex items-center gap-1.5"><Clock className="w-3 h-3 text-zinc-400" /> Duration</span>
-                      <span className="font-semibold">{getDuration(renter.start_date, renter.end_date)}</span>
-                    </div>
-                  </div>
-  
-                  <div className="mt-3 pt-3 border-t border-zinc-100 flex items-center justify-between">
-                    <div className="flex flex-col">
-                      <span className="text-[9px] uppercase tracking-wider text-zinc-400 font-bold block mb-0.5">Contract</span>
-                      <span className="text-[11px] font-semibold text-zinc-700">{formatDate(renter.start_date)} - {renter.end_date ? formatDate(renter.end_date) : 'Ongoing'}</span>
-                    </div>
-                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 ${renter.active !== false ? 'bg-emerald-100/80 text-emerald-800 border-emerald-200/50' : 'bg-zinc-100/80 text-zinc-600 border-zinc-200/50'} text-[9px] uppercase tracking-wider font-bold rounded-full border`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${renter.active !== false ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
-                      {renter.active !== false ? 'Active' : 'Inactive'}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-            </div>
+        <div className="ml-auto flex rounded-lg bg-zinc-100 p-0.5">
+          {(
+            [
+              ["grid", "Card view", LayoutGrid],
+              ["table", "Table view", List],
+            ] as const
+          ).map(([value, title, Icon]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => changeView(value)}
+              aria-label={title}
+              aria-pressed={view === value}
+              title={title}
+              className={cn(
+                "flex size-7 items-center justify-center rounded-md",
+                view === value ? "bg-white shadow-sm" : "text-zinc-500",
+              )}
+            >
+              <Icon className="size-3.5" />
+            </button>
           ))}
         </div>
-      )}
-    </div>
 
-      {/* Drawer Dialog for Add/Edit */}
-      {(selectedRenter || isAdding) && (
-        <DrawerDialog
-          variant="drawer"
-          side="right"
-          className="w-full sm:w-[450px]"
-          isOpen={!!selectedRenter || isAdding}
-          onClose={() => {
-            setSelectedRenter(null);
-            if (isAdding) close();
-          }}
-          title={
-            selectedRenter
-              ? `Edit ${selectedRenter.name}`
-              : "Add New Renter"
-          }
-          description="Fill out the renter details below."
-        >
-          <form
-            className="flex flex-col h-full overflow-hidden"
-            onSubmit={handleSubmit(onSubmit)}
+        <div className="flex w-full gap-1.5 overflow-x-auto">
+          {FILTERS.map((option) => {
+            const count = searched.filter(option.matches).length;
+            const always = ["all", "active", "inactive"].includes(option.value);
+            if (!always && count === 0 && filter !== option.value) return null;
+            return (
+              <Chip key={option.value} active={filter === option.value} count={count} onClick={() => toggle(option.value)}>
+                {option.label}
+              </Chip>
+            );
+          })}
+          {filtered && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="h-7 shrink-0 px-2 text-xs font-bold text-zinc-500 underline hover:text-zinc-900"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!renters ? (
+        <Placeholder failed={failed} className="h-48" />
+      ) : rows.length === 0 ? (
+        <div className={cn(card, "py-6")}>
+          <Empty>
+            {renters.length === 0
+              ? "No renters yet. Add a tenant to a unit to start tracking."
+              : "No renters match these filters."}
+          </Empty>
+          <button
+            type="button"
+            onClick={renters.length === 0 ? () => setForm({}) : clearFilters}
+            disabled={!properties}
+            className="mx-auto block rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-700 disabled:opacity-50"
           >
-            <div className="flex-1 overflow-y-auto p-6 space-y-8">
-              {/* General Details Section */}
-              <div className="space-y-4">
-                <h3 className="text-sm font-black text-zinc-900 border-b border-zinc-100 pb-2">General Details</h3>
-                
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-zinc-700">Renter Name</label>
-                  <Input
-                    className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10"
-                    placeholder="e.g. John Doe"
-                    {...register("name", { required: "Name is required." })}
-                  />
-                  {errors.name && <span className="text-[10px] text-red-500 font-semibold">{errors.name.message}</span>}
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-zinc-700">Property</label>
-                  <Controller
-                    control={control}
-                    name="propertyId"
-                    rules={{ required: "Property is required." }}
-                    render={({ field }) => (
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
-                        <SelectTrigger className="w-full rounded-full border-zinc-200/50 bg-zinc-50/80 focus:ring-1 text-sm h-10 px-4">
-                          <SelectValue placeholder="Select property" />
-                        </SelectTrigger>
-                        <SelectContent className="rounded-2xl border-zinc-200/50 shadow-md">
-                          {properties?.map(property => (
-                            <SelectItem key={property.id} value={property.id} className="text-sm font-medium rounded-xl">
-                              {property.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  />
-                  {errors.propertyId && <span className="text-[10px] text-red-500 font-semibold">{errors.propertyId.message}</span>}
-                </div>
-              </div>
-
-              {/* Account Settings Section */}
-              <div className="space-y-4">
-                <h3 className="text-sm font-black text-zinc-900 border-b border-zinc-100 pb-2">Account Settings</h3>
-                
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-zinc-700">PIN Hash</label>
-                    <Input
-                      className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10 font-mono tracking-widest"
-                      placeholder="e.g. A1B2"
-                      {...register("pin_hash", { required: "PIN is required." })}
-                    />
-                    {errors.pin_hash && <span className="text-[10px] text-red-500 font-semibold">{errors.pin_hash.message}</span>}
-                  </div>
-                  
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-zinc-700">Status</label>
-                    <Controller
-                      control={control}
-                      name="active"
-                      render={({ field }) => (
-                        <Select onValueChange={(val) => field.onChange(val === "true")} defaultValue={String(field.value !== false)}>
-                          <SelectTrigger className="w-full rounded-full border-zinc-200/50 bg-zinc-50/80 focus:ring-1 text-sm h-10 px-4">
-                            <SelectValue placeholder="Select status" />
-                          </SelectTrigger>
-                          <SelectContent className="rounded-2xl border-zinc-200/50 shadow-md">
-                            <SelectItem value="true" className="text-sm font-medium rounded-xl">Active</SelectItem>
-                            <SelectItem value="false" className="text-sm font-medium rounded-xl">Inactive</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Lease Details Section */}
-              <div className="space-y-4">
-                <h3 className="text-sm font-black text-zinc-900 border-b border-zinc-100 pb-2">Lease Details</h3>
-                
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-zinc-700">Billing Day (1-31)</label>
-                  <Input
-                    className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10"
-                    type="number"
-                    placeholder="1"
-                    min={1}
-                    max={31}
-                    {...register("billing_day", { 
-                      required: "Billing Day is required.",
-                      min: { value: 1, message: "Minimum 1" },
-                      max: { value: 31, message: "Maximum 31" },
-                      setValueAs: (v) => v === "" ? undefined : Number(v)
-                    })}
-                  />
-                  {errors.billing_day && <span className="text-[10px] text-red-500 font-semibold">{errors.billing_day.message}</span>}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5 flex flex-col">
-                    <label className="text-xs font-bold text-zinc-700">Start Date</label>
-                    <Controller
-                      name="start_date"
-                      control={control}
-                      rules={{ required: "Start date is required." }}
-                      render={({ field }) => (
-                        <DefDatePicker
-                          className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10 w-full"
-                          value={field.value}
-                          onChange={(date) => field.onChange(date?.toISOString())}
-                          placeholder="Select start date"
-                        />
-                      )}
-                    />
-                    {errors.start_date && <span className="text-[10px] text-red-500 font-semibold">{errors.start_date.message}</span>}
-                  </div>
-                  <div className="space-y-1.5 flex flex-col">
-                    <label className="text-xs font-bold text-zinc-700">End Date</label>
-                    <Controller
-                      name="end_date"
-                      control={control}
-                      render={({ field }) => (
-                        <DefDatePicker
-                          className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10 w-full"
-                          value={field.value}
-                          onChange={(date) => field.onChange(date?.toISOString())}
-                          placeholder="Select end date"
-                        />
-                      )}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex space-x-3 p-6 border-t border-zinc-100 bg-white/90 backdrop-blur-md">
-              {!isAdding && selectedRenter && (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <button
-                      type="button"
-                      className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs rounded-full border border-red-100 transition-all disabled:opacity-50"
-                      disabled={isSubmitting}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      Delete
-                    </button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent className="rounded-[24px]">
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This will permanently delete the renter "{selectedRenter.name}". This action cannot be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel className="rounded-full font-bold text-xs">Cancel</AlertDialogCancel>
-                      <AlertDialogAction 
-                        onClick={() => onDelete(selectedRenter)}
-                        className="rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm"
-                      >
-                        Delete Renter
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              )}
-
-              <button 
-                className={`flex items-center justify-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-xs rounded-full shadow-sm transition-all disabled:opacity-50 ${!isAdding && selectedRenter ? 'flex-1' : 'w-full'}`} 
-                type="submit" 
-                disabled={isSubmitting}
-              >
-                <Save className="w-4 h-4" />
-                {isAdding ? "Save Renter" : "Update Renter"}
-              </button>
-            </div>
-          </form>
-        </DrawerDialog>
+            {renters.length === 0 ? "Add renter" : "Clear filters"}
+          </button>
+        </div>
+      ) : groupBy === "none" ? (
+        <ListView rows={rows} {...actions} />
+      ) : (
+        sections.map((section) => {
+          const due = section.items.reduce((sum, r) => sum + (r.balance ?? 0), 0);
+          return (
+            <Section
+              key={`${groupBy}:${section.name}`}
+              name={section.name}
+              summary={`${plural(section.items.length, "renter")}${due > 0 ? ` · ${peso(due)} unpaid` : ""}`}
+            >
+              <ListView rows={section.items} {...actions} />
+            </Section>
+          );
+        })
       )}
-    </div>
+
+      {form && properties && (
+        <RenterForm
+          key={form.id ?? "new"}
+          initial={form}
+          properties={properties}
+          occupants={occupants}
+          onSave={save}
+          onDelete={() => {
+            const row = all.find((r) => r.renter.id === form.id);
+            setForm(null);
+            if (row) confirmDelete(row);
+          }}
+          onClose={() => setForm(null)}
+        />
+      )}
     </div>
   );
 }

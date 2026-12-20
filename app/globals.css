@@ -139,6 +139,31 @@
   }
 }
 
+@layer components {
+  /* Loading screen: the logo's shapes hop one after another */
+  .loader-shape {
+    animation: loader-hop 1.2s ease-in-out infinite;
+  }
+
+  @keyframes loader-hop {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0);
+    }
+
+    30% {
+      transform: translateY(-14px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .loader-shape {
+      animation: none;
+    }
+  }
+}
+
 @layer utilities {
   .animate-blob {
     animation: blob 7s infinite;

@@ -2,6 +2,7 @@ import { db } from "@/lib/firebaseAdmin";
 import { Property } from "@/models/property";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyToken } from "../middleware/auth";
+import { cleanLabel } from "@/lib/property-labels";
 
 export async function GET(request: NextRequest) {
   const tokenData = await verifyToken(request);
@@ -27,12 +28,13 @@ export async function POST(req: NextRequest) {
   try {
     const body: Property = await req.json();
     const { name, monthly, address, type, status, bedrooms, bathrooms } = body;
+    const group = cleanLabel(body.group);
 
     const newDoc = db.collection("properties").doc();
     const id = newDoc.id;
     // Remove undefined, null, or NaN fields, add adminId
     const propertyData = Object.fromEntries(
-      Object.entries({ id, name, monthly, address, type, status, bedrooms, bathrooms, adminId: tokenData.id }).filter(([_, v]) => v !== undefined && v !== null && !Number.isNaN(v))
+      Object.entries({ id, name, monthly, address, type, status, bedrooms, bathrooms, group, adminId: tokenData.id }).filter(([_, v]) => v !== undefined && v !== null && !Number.isNaN(v))
     );
     
     await newDoc.set(propertyData);
@@ -53,6 +55,7 @@ export async function PUT(req: NextRequest) {
   try {
     const body: Property = await req.json();
     const { id, name, monthly, address, type, status, bedrooms, bathrooms } = body;
+    const group = cleanLabel(body.group);
 
     if (!id) {
        return NextResponse.json({ message: "ID is required" }, { status: 400 });
@@ -65,7 +68,7 @@ export async function PUT(req: NextRequest) {
     }
 
     const updateData = Object.fromEntries(
-      Object.entries({ name, monthly, address, type, status, bedrooms, bathrooms }).filter(([_, v]) => v !== undefined && v !== null && !Number.isNaN(v))
+      Object.entries({ name, monthly, address, type, status, bedrooms, bathrooms, group }).filter(([_, v]) => v !== undefined && v !== null && !Number.isNaN(v))
     );
     await docRef.update(updateData);
     
@@ -90,4 +93,5 @@ const formatResponse = (property: Property) => ({
   status: property.status,
   bedrooms: property.bedrooms,
   bathrooms: property.bathrooms,
+  group: property.group,
 });

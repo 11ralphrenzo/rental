@@ -7,5 +7,6 @@ export type Property = {
   status?: "Available" | "Occupied" | "Maintenance";
   bedrooms?: number;
   bathrooms?: number;
+  group?: string; // e.g. a building or compound
   createdAt: Date;
 };

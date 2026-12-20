@@ -70,7 +70,10 @@ async function buildBillPdf(bill: Bill): Promise<jsPDF> {
   const isPaid = bill.status === "PAID";
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
-  if (isPaid) {
+  if (bill.status === "CANCELLED") {
+    doc.setTextColor(113, 113, 122); // zinc-500
+    doc.text("STATUS: CANCELLED", 14, 32);
+  } else if (isPaid) {
     doc.setTextColor(22, 163, 74); // green-600
     doc.text("STATUS: PAID", 14, 32);
   } else {

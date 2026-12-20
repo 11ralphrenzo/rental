@@ -22,11 +22,12 @@ export async function GET(request: NextRequest) {
       query = query.where("renterId", "==", renterId);
     }
 
-    const snapshot = await query.get();
-    
-    // Fetch all renters and properties to map them
-    const rentersSnapshot = await db.collection("renters").where("adminId", "==", tokenData.id).get();
-    const propertiesSnapshot = await db.collection("properties").where("adminId", "==", tokenData.id).get();
+    // Fetch bills plus the renters and properties to map onto them, in parallel
+    const [snapshot, rentersSnapshot, propertiesSnapshot] = await Promise.all([
+      query.get(),
+      db.collection("renters").where("adminId", "==", tokenData.id).get(),
+      db.collection("properties").where("adminId", "==", tokenData.id).get(),
+    ]);
     
     const propertiesMap = new Map<string, Property>();
     propertiesSnapshot.docs.forEach(doc => {

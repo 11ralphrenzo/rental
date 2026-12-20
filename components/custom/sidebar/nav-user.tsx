@@ -56,7 +56,7 @@ export function NavUser({ user }: NavUserProps) {
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
-              className="data-[state=open]:bg-zinc-100 data-[state=open]:text-zinc-900 transition-all hover:bg-zinc-100/80 rounded-xl"
+              className="data-[state=open]:bg-zinc-100 data-[state=open]:text-zinc-900 transition-all hover:bg-zinc-100/80 rounded-xl group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center"
             >
               <Avatar className="h-8 w-8 rounded-[10px]">
                 <AvatarImage alt={user.name} />
@@ -64,11 +64,11 @@ export function NavUser({ user }: NavUserProps) {
                   {user.name[0].toUpperCase()}
                 </AvatarFallback>
               </Avatar>
-              <div className="grid flex-1 text-left text-sm leading-tight ml-1">
+              <div className="grid flex-1 text-left text-sm leading-tight ml-1 group-data-[collapsible=icon]:sr-only">
                 <span className="truncate font-bold text-zinc-800">{user.name}</span>
                 {/* <span className="truncate text-xs">{user.email}</span> */}
               </div>
-              <ChevronsUpDown className="ml-auto size-4 text-zinc-400" />
+              <ChevronsUpDown className="ml-auto size-4 text-zinc-400 group-data-[collapsible=icon]:hidden" />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent

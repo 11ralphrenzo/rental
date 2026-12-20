@@ -5,6 +5,7 @@ import { useForm, useFieldArray } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAuth } from "@/context/AuthContext";
+import api from "@/lib/axios";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -306,15 +307,17 @@ export default function SettingsPage() {
 
   const { fields, append, remove } = useFieldArray({ control, name: "payment_channels" });
 
+  // Not `user` itself: it changes on every token refresh, which would reload the
+  // form and throw away unsaved edits.
+  const userId = user?.id;
+  const userName = user?.name;
+
   useEffect(() => {
-    if (user) {
-      fetch("/api/admin/profile", {
-        headers: { Authorization: `Bearer ${user.accessToken}` },
-      })
-        .then(res => res.json())
-        .then(data => {
+    if (userId) {
+      api.get("/admin/profile")
+        .then(({ data }) => {
           reset({
-            name: user.name,
+            name: userName,
             messenger: data.messenger || "",
             viber: data.viber || "",
             payment_channels: data.payment_channels || [],
@@ -323,7 +326,7 @@ export default function SettingsPage() {
         })
         .catch(console.error);
     }
-  }, [user, reset]);
+  }, [userId, userName, reset]);
 
   const onSubmit = async (data: FormValues) => {
     try {
@@ -332,18 +335,11 @@ export default function SettingsPage() {
 
       await updateProfile(currentUser, { displayName: data.name });
 
-      await fetch("/api/admin/profile", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${user?.accessToken}`,
-        },
-        body: JSON.stringify({
-          messenger: data.messenger,
-          viber: data.viber,
-          payment_channels: data.payment_channels,
-          allow_requests: data.allow_requests,
-        }),
+      await api.put("/admin/profile", {
+        messenger: data.messenger,
+        viber: data.viber,
+        payment_channels: data.payment_channels,
+        allow_requests: data.allow_requests,
       });
 
       if (user) login(user.accessToken, { ...user, name: data.name });

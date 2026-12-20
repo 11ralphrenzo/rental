@@ -1,428 +1,486 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import {
+  AlertCircle,
+  CirclePlus,
+  Download,
+  LayoutGrid,
+  List,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
 import {
   DeleteProperty,
   GetAllProperties,
   SaveProperty,
   UpdateProperty,
 } from "@/services/property-service";
-import { DrawerDialog } from "@/components/reusable/def-drawer-dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { formatCurrency, handleAxiosError } from "@/lib/utils";
+import { GetAllRenters } from "@/services/renter-service";
 import { Property } from "@/models/property";
-import { Building, CirclePlus, Home, MapPin, Pencil, Save, Trash2, Bed, Bath } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { useForm, Controller } from "react-hook-form";
-import { toast } from "sonner";
-import usePropertyModal from "./hooks/usePropertyModal";
+import { Renter } from "@/models/renter";
+import { cn, handleAxiosError } from "@/lib/utils";
+import { useAlertDialog } from "@/context/AlertDialogContext";
+import { card, peso, plural, saveCsv } from "../components/dashboard-utils";
+import { Chip, Filter, Empty, Placeholder, Section, StatTile } from "../components/shared";
+import { GROUPINGS, groupUnits, rentedTotal, unique, useGroupBy } from "../components/grouping";
+import PropertyForm, { PROPERTY_STATUSES, PROPERTY_TYPES } from "./components/property-form";
+import {
+  PropertyGrid,
+  PropertyTable,
+  STATUS_COLORS,
+  statusName,
+  statusProblem,
+} from "./components/property-list";
+
+const VIEW_KEY = "properties_view";
+
+const SORTS = [
+  { value: "name", label: "Name" },
+  { value: "rent-desc", label: "Rent: high to low" },
+  { value: "rent-asc", label: "Rent: low to high" },
+];
+
+const byName = (a: Property, b: Property) =>
+  (a.name || "").localeCompare(b.name || "", undefined, { numeric: true });
+
+const compare: Record<string, (a: Property, b: Property) => number> = {
+  name: byName,
+  "rent-desc": (a, b) => (b.monthly || 0) - (a.monthly || 0) || byName(a, b),
+  "rent-asc": (a, b) => (a.monthly || 0) - (b.monthly || 0) || byName(a, b),
+};
+
+const totalRent = (list: Property[]) =>
+  list.reduce((sum, p) => sum + (p.monthly || 0), 0);
 
 export default function Page() {
-  const {
-    register,
-    handleSubmit,
-    control,
-    formState: { errors, isSubmitting },
-    reset,
-  } = useForm<Property>();
-  const [properties, setProperties] = useState<Property[] | undefined>(undefined);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [refreshKey, setRefreshKey] = useState(0);
+  const { show } = useAlertDialog();
 
-  const {
-    selectedProperty,
-    setSelectedProperty,
-    isAdding,
-    setIsAdding,
-    openAdd,
-    openEdit,
-    close,
-  } = usePropertyModal();
+  // null = not loaded yet, which is not the same as "none"
+  const [properties, setProperties] = useState<Property[] | null>(null);
+  const [renters, setRenters] = useState<Renter[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(true);
+  const [groupBy, changeGroupBy] = useGroupBy();
+  const [form, setForm] = useState<Partial<Property> | null>(null);
 
-  useEffect(() => {
-    if (selectedProperty || isAdding) return;
-    const getData = async () => {
-      setIsLoading(true);
-      try {
-        const response = await GetAllProperties();
-        if (response) setProperties(response.data);
-      } catch (error) {
-        handleAxiosError(error, "Failed to load properties.");
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    getData();
-  }, [selectedProperty, isAdding, refreshKey]);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("all");
+  const [type, setType] = useState("all");
+  const [sort, setSort] = useState("name");
+  // This page only renders in the browser (the admin layout sees to that)
+  const [view, setView] = useState(() =>
+    typeof window !== "undefined" && localStorage.getItem(VIEW_KEY) === "table"
+      ? "table"
+      : "grid",
+  );
+
+  const load = useCallback(async () => {
+    const results = await Promise.allSettled([
+      GetAllProperties().then((res) => setProperties(res.data)),
+      GetAllRenters().then((res) => setRenters(res.data)),
+    ]);
+    setFailed(results.some((r) => r.status === "rejected"));
+    setRefreshing(false);
+  }, []);
 
   useEffect(() => {
-    if (selectedProperty) {
-      reset(selectedProperty);
-    } else reset({ type: "Apartment", status: "Available" });
-  }, [reset, selectedProperty, isAdding]);
+    // State is only set once the requests answer, not during the effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    load();
+  }, [load]);
 
-  const onSubmit = async (data: Property) => {
-    toast.loading(`${isAdding ? "Saving" : "Updating"} property...`);
+  const refresh = () => {
+    setRefreshing(true);
+    load();
+  };
+
+  const changeView = (next: string) => {
+    setView(next);
+    localStorage.setItem(VIEW_KEY, next);
+  };
+
+  // Saved changes are applied to the list directly instead of downloading it again
+  const replace = (saved: Property) =>
+    setProperties((list) => list?.map((p) => (p.id === saved.id ? saved : p)) ?? null);
+
+  const save = async (data: Property) => {
+    const id = form?.id;
     try {
-      const response = isAdding
-        ? await SaveProperty(data)
-        : await UpdateProperty(data);
-      toast.dismiss();
-      if (response) {
-        toast.success(
-          `Property ${isAdding ? "saved" : "updated"} successfully.`,
-        );
-
-        if (isAdding) {
-          setIsAdding(false);
-        }
-        setSelectedProperty(null);
+      if (id) {
+        const res = await UpdateProperty({ ...data, id });
+        replace(res.data);
+      } else {
+        const res = await SaveProperty(data);
+        setProperties((list) => [...(list ?? []), res.data]);
       }
+      setForm(null);
+      toast.success(`Property ${id ? "updated" : "saved"} successfully.`);
     } catch (err) {
-      toast.dismiss();
-      handleAxiosError(
-        err,
-        `Failed to ${isAdding ? "save" : "update"} property.`,
-      );
+      handleAxiosError(err, `Failed to ${id ? "update" : "save"} property.`);
     }
   };
 
-  const onDelete = useCallback(async (data: Property) => {
-    toast.loading(`Deleting property...`);
+  const changeStatus = async (
+    property: Property,
+    next: NonNullable<Property["status"]>,
+    canUndo = true,
+  ) => {
+    const previous = property.status;
+    if (next === previous) return;
     try {
-      const response = await DeleteProperty(data.id);
-      toast.dismiss();
-      if (response) {
-        toast.success(`Property deleted successfully.`);
-        setSelectedProperty(null);
-        setRefreshKey(k => k + 1);
-      }
+      // The server leaves every field that isn't sent as it was
+      const res = await UpdateProperty({ id: property.id, status: next } as Property);
+      replace(res.data);
+      toast.success(`${property.name} marked ${next.toLowerCase()}.`, {
+        duration: 8000,
+        action:
+          canUndo && previous
+            ? {
+                label: "Undo",
+                onClick: () => changeStatus(res.data, previous, false),
+              }
+            : undefined,
+      });
     } catch (err) {
-      toast.dismiss();
-      handleAxiosError(err, `Failed to delete property.`);
+      handleAxiosError(err, "Failed to change the status.");
     }
-  }, [setSelectedProperty]);
+  };
+
+  const rentersOf = (propertyId: string) =>
+    renters?.filter((r) => r.propertyId === propertyId && r.active !== false) ?? null;
+
+  const confirmDelete = (property: Property) => {
+    const assigned = rentersOf(property.id) ?? [];
+    show({
+      title: `Delete ${property.name}?`,
+      description: [
+        assigned.length > 0 &&
+          `${assigned.map((r) => r.name).join(", ")} ${assigned.length === 1 ? "is" : "are"} still assigned to it and will be left without a unit.`,
+        "This cannot be undone.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      actionLabel: "Delete property",
+      variant: "destructive",
+      onConfirm: async () => {
+        try {
+          await DeleteProperty(property.id);
+          setProperties((list) => list?.filter((p) => p.id !== property.id) ?? null);
+          toast.success("Property deleted successfully.");
+        } catch (err) {
+          handleAxiosError(err, "Failed to delete property.");
+        }
+      },
+    });
+  };
+
+  const duplicate = ({ name, monthly, type, address, bedrooms, bathrooms, group }: Property) =>
+    setForm({
+      name: `${name} (copy)`,
+      monthly,
+      type,
+      address,
+      bedrooms,
+      bathrooms,
+      status: "Available",
+      group,
+    });
+
+  const add = () => setForm({ type: "Apartment", status: "Available" });
+
+  const all = properties ?? [];
+  const allGroups = unique(all.map((p) => p.group));
+  const occupied = all.filter((p) => p.status === "Occupied");
+  const available = all.filter((p) => p.status === "Available");
+  const needsCheck = renters
+    ? all.filter((p) => statusProblem(p, rentersOf(p.id)!))
+    : [];
+
+  // Search and type narrow the list first, so the status counts reflect them
+  const needle = search.trim().toLowerCase();
+  const searched = all.filter((p) => {
+    if (type !== "all" && p.type !== type) return false;
+    if (!needle) return true;
+    const names = rentersOf(p.id)?.map((r) => r.name).join(" ") ?? "";
+    return `${p.name} ${p.address ?? ""} ${p.group ?? ""} ${names}`.toLowerCase().includes(needle);
+  });
+  const matchesStatus = (p: Property, filter: string) =>
+    filter === "all" ||
+    (filter === "check" ? needsCheck.includes(p) : statusName(p) === filter);
+
+  const rows = searched
+    .filter((p) => matchesStatus(p, status))
+    .sort(compare[sort])
+    .map((property) => ({ property, renters: rentersOf(property.id) }));
+
+  const sections =
+    groupBy === "none" ? [] : groupUnits(rows, (row) => row.property, groupBy);
+
+  const filtered = !!needle || type !== "all" || status !== "all";
+  const clearFilters = () => {
+    setSearch("");
+    setType("all");
+    setStatus("all");
+  };
+  const toggleStatus = (next: string) => setStatus(status === next ? "all" : next);
+
+  const exportCsv = () =>
+    saveCsv("properties", [
+      ["Name", "Group", "Type", "Status", "Monthly rent", "Bedrooms", "Bathrooms", "Address", "Renters"],
+      ...rows.map(({ property: p, renters }) => [
+        p.name,
+        p.group ?? "",
+        p.type ?? "",
+        p.status ?? "",
+        p.monthly ?? 0,
+        p.bedrooms ?? 0,
+        p.bathrooms ?? 0,
+        p.address ?? "",
+        renters?.map((r) => r.name).join(", ") ?? "",
+      ]),
+    ]);
+
+  const actions = {
+    onEdit: setForm,
+    onDuplicate: duplicate,
+    onDelete: confirmDelete,
+    onStatusChange: changeStatus,
+  };
+
+  const ListView = view === "table" ? PropertyTable : PropertyGrid;
 
   return (
-    <div className="min-h-screen bg-[#eaebed] text-zinc-900 font-sans p-4 md:p-8 antialiased selection:bg-purple-100 selection:text-purple-700 -m-4">
-      <div className="max-w-[1520px] mx-auto space-y-6">
-        {/* Header Section */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/90 backdrop-blur-xl border border-white/80 rounded-[24px] p-6 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Properties Portfolio</h1>
-            <p className="text-xs text-zinc-500 mt-0.5">Manage and monitor all your rental units.</p>
-          </div>
+    <div className="mx-auto w-full max-w-[1520px] space-y-3 pb-4 text-zinc-900">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="mr-auto px-1">
+          <h1 className="text-xl font-black leading-tight tracking-tight">Properties</h1>
+          <p className="text-xs font-medium text-zinc-500">
+            {properties ? plural(properties.length, "unit") : "Your rental units"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={refreshing}
+          aria-label="Refresh"
+          title="Refresh"
+          className="flex size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-60"
+        >
+          <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+        </button>
+        <button
+          type="button"
+          onClick={exportCsv}
+          disabled={rows.length === 0}
+          aria-label="Export these properties as CSV"
+          title="Export these properties as CSV"
+          className="flex size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-40"
+        >
+          <Download className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={add}
+          disabled={!properties}
+          className="flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-bold text-white hover:bg-zinc-700 disabled:opacity-50"
+        >
+          <CirclePlus className="size-3.5" aria-hidden />
+          Add property
+        </button>
+      </div>
+
+      {failed && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+        >
+          <span className="flex items-center gap-2">
+            <AlertCircle className="size-4" aria-hidden />
+            Some data couldn&apos;t be loaded.
+          </span>
           <button
-            className="flex items-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs rounded-full shadow-sm transition-all disabled:opacity-50"
-            onClick={() => openAdd()}
-            disabled={isLoading && !properties}
+            type="button"
+            onClick={refresh}
+            className="rounded-lg bg-red-800 px-3 py-1 font-bold text-white hover:bg-red-900"
           >
-            <CirclePlus className="w-4 h-4" />
-            Add Property
+            Try again
           </button>
         </div>
+      )}
 
-        {/* Content Section */}
-        <div className="w-full">
-          {isLoading && !properties ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="animate-pulse bg-white/60 rounded-[24px] h-64 border border-white/80 shadow-sm" />
-              ))}
-            </div>
-          ) : properties && properties.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 px-4 text-center bg-white/90 backdrop-blur-xl border border-white/80 rounded-[24px] shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)]">
-              <div className="w-16 h-16 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-400 mb-4 shadow-sm">
-                <Home className="w-8 h-8" />
-              </div>
-              <h3 className="text-xl font-bold tracking-tight text-zinc-900 mb-2">No properties found</h3>
-              <p className="text-xs text-zinc-500 max-w-sm mb-6">
-                You haven't added any properties yet. Start building your portfolio by adding your first property.
-              </p>
-              <button
-                onClick={() => openAdd()}
-                className="flex items-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-semibold text-xs rounded-full shadow-sm transition-all"
-              >
-                <CirclePlus className="w-4 h-4" />
-                Add New Property
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {properties?.map((property) => (
-                <div
-                  key={property.id}
-                  onClick={() => openEdit(property)}
-                  className="cursor-pointer bg-white/90 backdrop-blur-xl border border-white/80 rounded-[20px] p-4 shadow-[0_4px_20px_-2px_rgba(0,0,0,0.04)] flex flex-col justify-between group transition-all hover:shadow-[0_8px_30px_-4px_rgba(0,0,0,0.08)]"
-                >
-                  <div className="flex justify-between items-start mb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-900 shadow-sm shrink-0">
-                        {property.type === "House" ? <Home className="w-4 h-4 stroke-[2.2]" /> : <Building className="w-4 h-4 stroke-[2.2]" />}
-                      </div>
-                      <div>
-                        <h3 className="font-bold tracking-tight text-zinc-900 line-clamp-1 text-sm">{property.name}</h3>
-                        <span className="text-[10px] text-zinc-500 font-semibold px-2 py-0.5 bg-zinc-50 rounded-full border border-zinc-200/50 inline-block mt-0.5">
-                          {property.type || "Property"}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button
-                        className="w-7 h-7 rounded-full bg-white border border-zinc-200/60 flex items-center justify-center text-zinc-600 hover:text-zinc-900 shadow-sm transition-all"
-                        onClick={() => openEdit(property)}
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-  
-                  <div className="space-y-2 flex-1 p-3 bg-zinc-50/80 border border-zinc-100 rounded-2xl">
-                    {property.address && (
-                      <div className="flex items-start text-[11px] font-medium text-zinc-700 gap-1.5">
-                        <MapPin className="w-3 h-3 mt-0.5 text-zinc-400 shrink-0" />
-                        <span className="line-clamp-1">{property.address}</span>
-                      </div>
-                    )}
-                    <div className="flex items-center text-[11px] font-semibold text-zinc-600">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <div className="flex items-center justify-center gap-1.5 px-2.5 py-1 bg-white border border-zinc-200/60 rounded-lg shadow-sm">
-                          <Bed className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                          <span className="font-bold text-zinc-700 text-[10px] whitespace-nowrap">{property.bedrooms || 0} Bed</span>
-                        </div>
-                        <div className="flex items-center justify-center gap-1.5 px-2.5 py-1 bg-white border border-zinc-200/60 rounded-lg shadow-sm">
-                          <Bath className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                          <span className="font-bold text-zinc-700 text-[10px] whitespace-nowrap">{property.bathrooms || 0} Bath</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-  
-                  <div className="mt-3 pt-3 border-t border-zinc-100 flex items-center justify-between">
-                    <div className="flex flex-col">
-                      <span className="text-[9px] uppercase tracking-wider text-zinc-400 font-bold block mb-0.5">Monthly Rent</span>
-                      <span className="text-lg font-black tracking-tight text-zinc-900">{formatCurrency(property.monthly)}</span>
-                    </div>
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 ${property.status === 'Available' ? 'bg-emerald-100/80 text-emerald-800 border-emerald-200/50' : property.status === 'Occupied' ? 'bg-purple-100/80 text-purple-800 border-purple-200/50' : 'bg-amber-100/80 text-amber-800 border-amber-200/50'} text-[9px] uppercase tracking-wider font-bold rounded-full border shadow-sm shrink-0`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${property.status === 'Available' ? 'bg-emerald-500' : property.status === 'Occupied' ? 'bg-purple-500' : 'bg-amber-500'}`} />
-                      {property.status || 'Unknown'}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile
+          label="Monthly rent"
+          value={properties && peso(totalRent(occupied))}
+          detail={properties && `of ${peso(totalRent(all))} if every unit were let`}
+          failed={failed}
+          dark
+        />
+        <StatTile
+          label="Occupied"
+          value={properties && String(occupied.length)}
+          detail={
+            properties &&
+            `${all.length ? Math.round((occupied.length / all.length) * 100) : 0}% of units`
+          }
+          failed={failed}
+          active={status === "Occupied"}
+          onClick={() => toggleStatus("Occupied")}
+        />
+        <StatTile
+          label="Available"
+          value={properties && String(available.length)}
+          detail={properties && `${peso(totalRent(available))}/mo not earning`}
+          failed={failed}
+          active={status === "Available"}
+          onClick={() => toggleStatus("Available")}
+        />
+        <StatTile
+          label="Status to check"
+          value={properties && renters ? String(needsCheck.length) : null}
+          detail={properties && renters ? "Status and renters disagree" : null}
+          failed={failed}
+          active={status === "check"}
+          onClick={() => toggleStatus("check")}
+        />
+      </div>
+
+      <div className={cn(card, "flex flex-wrap items-center gap-2 p-2")}>
+        <label className="flex h-8 min-w-40 flex-1 items-center gap-1.5 rounded-lg border border-zinc-200 px-2 focus-within:border-zinc-400 sm:max-w-64">
+          <Search className="size-3.5 shrink-0 text-zinc-400" aria-hidden />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Name, group or renter"
+            aria-label="Search properties"
+            className="w-full min-w-0 bg-transparent text-base outline-none sm:text-xs"
+          />
+          {search && (
+            <button type="button" onClick={() => setSearch("")} aria-label="Clear search">
+              <X className="size-3.5 text-zinc-400" />
+            </button>
           )}
+        </label>
+
+        <Filter
+          label="Type"
+          value={type}
+          onChange={setType}
+          options={[
+            { value: "all", label: "All types" },
+            ...PROPERTY_TYPES.map((t) => ({ value: t, label: t })),
+          ]}
+        />
+        <Filter label="Sort by" value={sort} onChange={setSort} options={SORTS} />
+        <Filter label="Group by" value={groupBy} onChange={changeGroupBy} options={GROUPINGS} />
+
+        <div className="ml-auto flex rounded-lg bg-zinc-100 p-0.5">
+          {(
+            [
+              ["grid", "Card view", LayoutGrid],
+              ["table", "Table view", List],
+            ] as const
+          ).map(([value, title, Icon]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => changeView(value)}
+              aria-label={title}
+              aria-pressed={view === value}
+              title={title}
+              className={cn(
+                "flex size-7 items-center justify-center rounded-md",
+                view === value ? "bg-white shadow-sm" : "text-zinc-500",
+              )}
+            >
+              <Icon className="size-3.5" />
+            </button>
+          ))}
         </div>
 
-      {/* Drawer Dialog for Add/Edit */}
-      {(selectedProperty || isAdding) && (
-        <DrawerDialog
-          variant="drawer"
-          side="right"
-          className="w-full sm:w-[450px]"
-          isOpen={!!selectedProperty || isAdding}
-          onClose={() => {
-            setSelectedProperty(null);
-            if (isAdding) close();
-          }}
-          title={
-            selectedProperty
-              ? `Edit ${selectedProperty.name}`
-              : "Add New Property"
-          }
-          description="Fill out the property details below."
-        >
-          <form
-            className="flex flex-col h-full overflow-hidden"
-            onSubmit={handleSubmit(onSubmit)}
+        <div className="flex w-full gap-1.5 overflow-x-auto">
+          <Chip active={status === "all"} count={searched.length} onClick={() => setStatus("all")}>
+            All
+          </Chip>
+          {[...PROPERTY_STATUSES, "No status", "check"].map((value) => {
+            const count = searched.filter((p) => matchesStatus(p, value)).length;
+            const optional = value === "No status" || value === "check";
+            if (optional && count === 0 && status !== value) return null;
+            return (
+              <Chip key={value} active={status === value} count={count} onClick={() => toggleStatus(value)}>
+                {value !== "check" && (
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: STATUS_COLORS[value] }}
+                    aria-hidden
+                  />
+                )}
+                {value === "check" ? "Status to check" : value}
+              </Chip>
+            );
+          })}
+          {filtered && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="h-7 shrink-0 px-2 text-xs font-bold text-zinc-500 underline hover:text-zinc-900"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!properties ? (
+        <Placeholder failed={failed} className="h-48" />
+      ) : rows.length === 0 ? (
+        <div className={cn(card, "py-6")}>
+          <Empty>
+            {properties.length === 0
+              ? "No properties yet. Add your first one to get started."
+              : "No properties match these filters."}
+          </Empty>
+          <button
+            type="button"
+            onClick={properties.length === 0 ? add : clearFilters}
+            className="mx-auto block rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-700"
           >
-            <div className="flex-1 overflow-y-auto p-6 space-y-8">
-              {/* General Details Section */}
-              <div className="space-y-4">
-                <h3 className="text-sm font-black text-zinc-900 border-b border-zinc-100 pb-2">General Details</h3>
-                
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-zinc-700">Property Name</label>
-                  <Input
-                    className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10"
-                    placeholder="e.g. Sunset Apartments"
-                    {...register("name", { required: "Name is required." })}
-                  />
-                  {errors.name && <span className="text-[10px] text-red-500 font-semibold">{errors.name.message}</span>}
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-zinc-700">Property Type</label>
-                    <Controller
-                      control={control}
-                      name="type"
-                      render={({ field }) => (
-                        <Select onValueChange={field.onChange} defaultValue={field.value || "Apartment"}>
-                          <SelectTrigger className="w-full rounded-full border-zinc-200/50 bg-zinc-50/80 focus:ring-1 text-sm h-10 px-4">
-                            <SelectValue placeholder="Select type" />
-                          </SelectTrigger>
-                          <SelectContent className="rounded-2xl border-zinc-200/50 shadow-md">
-                            <SelectItem value="Apartment" className="text-sm font-medium rounded-xl">Apartment</SelectItem>
-                            <SelectItem value="House" className="text-sm font-medium rounded-xl">House</SelectItem>
-                            <SelectItem value="Commercial" className="text-sm font-medium rounded-xl">Commercial</SelectItem>
-                            <SelectItem value="Room" className="text-sm font-medium rounded-xl">Room</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-zinc-700">Status</label>
-                    <Controller
-                      control={control}
-                      name="status"
-                      render={({ field }) => (
-                        <Select onValueChange={field.onChange} defaultValue={field.value || "Available"}>
-                          <SelectTrigger className="w-full rounded-full border-zinc-200/50 bg-zinc-50/80 focus:ring-1 text-sm h-10 px-4">
-                            <SelectValue placeholder="Select status" />
-                          </SelectTrigger>
-                          <SelectContent className="rounded-2xl border-zinc-200/50 shadow-md">
-                            <SelectItem value="Available" className="text-sm font-medium rounded-xl">Available</SelectItem>
-                            <SelectItem value="Occupied" className="text-sm font-medium rounded-xl">Occupied</SelectItem>
-                            <SelectItem value="Maintenance" className="text-sm font-medium rounded-xl">Maintenance</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-zinc-700">Address (Optional)</label>
-                  <Input
-                    className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10"
-                    placeholder="123 Main St..."
-                    {...register("address")}
-                  />
-                </div>
-              </div>
-
-              {/* Financials Section */}
-              <div className="space-y-4">
-                <h3 className="text-sm font-black text-zinc-900 border-b border-zinc-100 pb-2">Financials</h3>
-                
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-zinc-700">Monthly Rent</label>
-                  <div className="relative">
-                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 font-semibold text-sm">₱</span>
-                    <Input
-                      className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm pl-8 pr-4 h-10"
-                      type="number"
-                      placeholder="0.00"
-                      min={0}
-                      step="0.01"
-                      {...register("monthly", { 
-                        required: "Monthly is required.",
-                        min: { value: 0, message: "Cannot be negative" },
-                        setValueAs: (v) => v === "" ? undefined : Number(v)
-                      })}
-                    />
-                  </div>
-                  {errors.monthly && <span className="text-[10px] text-red-500 font-semibold">{errors.monthly.message}</span>}
-                </div>
-              </div>
-
-              {/* Features Section */}
-              <div className="space-y-4">
-                <h3 className="text-sm font-black text-zinc-900 border-b border-zinc-100 pb-2">Features</h3>
-                
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-zinc-700">Bedrooms</label>
-                    <Input
-                      className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10"
-                      type="number"
-                      placeholder="0"
-                      min={0}
-                      {...register("bedrooms", { 
-                        min: { value: 0, message: "Cannot be negative" },
-                        setValueAs: (v) => v === "" ? undefined : Number(v) 
-                      })}
-                    />
-                    {errors.bedrooms && <span className="text-[10px] text-red-500 font-semibold">{errors.bedrooms.message}</span>}
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-zinc-700">Bathrooms</label>
-                    <Input
-                      className="rounded-full border-zinc-200/50 bg-zinc-50/80 focus-visible:ring-1 focus-visible:bg-white text-sm px-4 h-10"
-                      type="number"
-                      placeholder="0"
-                      min={0}
-                      {...register("bathrooms", { 
-                        min: { value: 0, message: "Cannot be negative" },
-                        setValueAs: (v) => v === "" ? undefined : Number(v) 
-                      })}
-                    />
-                    {errors.bathrooms && <span className="text-[10px] text-red-500 font-semibold">{errors.bathrooms.message}</span>}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex space-x-3 p-6 border-t border-zinc-100 bg-white/90 backdrop-blur-md">
-              {!isAdding && selectedProperty && (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <button
-                      type="button"
-                      className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 bg-red-50 hover:bg-red-100 text-red-600 font-bold text-xs rounded-full border border-red-100 transition-all disabled:opacity-50"
-                      disabled={isSubmitting}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      Delete
-                    </button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent className="rounded-[24px]">
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This will permanently delete the property "{selectedProperty.name}" from your portfolio. This action cannot be undone.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel className="rounded-full font-bold text-xs">Cancel</AlertDialogCancel>
-                      <AlertDialogAction 
-                        onClick={() => onDelete(selectedProperty)}
-                        className="rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm"
-                      >
-                        Delete Property
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              )}
-
-              <button 
-                className={`flex items-center justify-center gap-2 px-5 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-xs rounded-full shadow-sm transition-all disabled:opacity-50 ${!isAdding && selectedProperty ? 'flex-1' : 'w-full'}`} 
-                type="submit" 
-                disabled={isSubmitting}
-              >
-                <Save className="w-4 h-4" />
-                {isAdding ? "Save Property" : "Update Property"}
-              </button>
-            </div>
-          </form>
-        </DrawerDialog>
+            {properties.length === 0 ? "Add property" : "Clear filters"}
+          </button>
+        </div>
+      ) : (
+        groupBy === "none" ? (
+          <ListView rows={rows} {...actions} />
+        ) : (
+          sections.map((section) => (
+            <Section
+              key={`${groupBy}:${section.name}`}
+              name={section.name}
+              summary={`${plural(section.items.length, "unit")} · ${peso(rentedTotal(section.items.map((r) => r.property)))}/mo rented`}
+            >
+              <ListView rows={section.items} {...actions} />
+            </Section>
+          ))
+        )
       )}
-    </div>
+
+      {form && (
+        <PropertyForm
+          key={form.id ?? "new"}
+          initial={form}
+          groups={allGroups}
+          onSave={save}
+          onDelete={() => {
+            const property = all.find((p) => p.id === form.id);
+            setForm(null);
+            if (property) confirmDelete(property);
+          }}
+          onClose={() => setForm(null)}
+        />
+      )}
     </div>
   );
 }
