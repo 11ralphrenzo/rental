@@ -11,7 +11,7 @@ import {
   BreadcrumbLink,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { Separator } from "@/components/ui/separator";
+import { Home } from "lucide-react";
 import {
   SidebarInset,
   SidebarProvider,
@@ -36,14 +36,15 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
 
   if (!user?.type) return <NoAccess />;
 
-  const segments = pathname.split("/").filter(Boolean);
-  const breadcrumbItems = segments.map((segment, index) => {
-    const href = "/" + segments.slice(0, index + 1).join("/");
-    const label =
-      segment.charAt(0).toUpperCase() + segment.slice(1).replace(/-/g, " ");
-
-    return { href, label };
-  });
+  // "/admin/bills" -> [Bills]; the "admin" root is the Home icon, and "/admin"
+  // on its own is the Dashboard.
+  const titleCase = (segment: string) =>
+    segment.charAt(0).toUpperCase() + segment.slice(1).replace(/-/g, " ");
+  const segments = pathname.split("/").filter(Boolean).slice(1);
+  const crumbs = segments.map((segment, index) => ({
+    href: "/admin/" + segments.slice(0, index + 1).join("/"),
+    label: titleCase(segment),
+  }));
 
   return (
     // This only renders in the browser, so the saved choice can be read directly
@@ -53,34 +54,46 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
     >
       <AppSidebar />
       <SidebarInset className="bg-transparent">
-        <header className="sticky top-2 z-50 mt-2 mb-3 flex min-h-11 h-auto py-1 shrink-0 items-center gap-3 bg-white/90 backdrop-blur-xl border border-white/80 px-4 mx-4 rounded-2xl shadow-[0_8px_30px_-4px_rgba(0,0,0,0.08)] transition-all">
-          <SidebarTrigger className="-ml-1 hover:bg-zinc-100 rounded-full transition-colors text-zinc-600 hover:text-zinc-900" />
-          <Separator
-            orientation="vertical"
-            className="h-5 w-[1px] bg-zinc-200/80"
-          />
-          <Breadcrumb>
-            <BreadcrumbList className="sm:gap-2">
-              {breadcrumbItems.map((item, index) => (
-                <React.Fragment key={item.href}>
+        <header className="sticky top-0 z-50 flex h-12 shrink-0 items-center gap-2 bg-[#eaebed]/80 px-4 backdrop-blur-xl">
+          <SidebarTrigger className="-ml-2 size-8 rounded-lg text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900" />
+          <Breadcrumb className="min-w-0">
+            <BreadcrumbList className="flex-nowrap gap-1 text-sm sm:gap-1.5">
+              {crumbs.length > 0 && (
+                <>
                   <BreadcrumbItem>
-                    {index === breadcrumbItems.length - 1 ? (
-                      <BreadcrumbPage className="font-black text-zinc-900 tracking-tight text-[15px]">{item.label}</BreadcrumbPage>
+                    <BreadcrumbLink asChild>
+                      <Link
+                        href="/admin"
+                        aria-label="Dashboard"
+                        className="flex size-6 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-900/5 hover:text-zinc-900"
+                      >
+                        <Home className="size-3.5" aria-hidden />
+                      </Link>
+                    </BreadcrumbLink>
+                  </BreadcrumbItem>
+                  <BreadcrumbSeparator className="text-zinc-300 [&>svg]:size-3.5" />
+                </>
+              )}
+              {(crumbs.length > 0 ? crumbs : [{ href: "/admin", label: "Dashboard" }]).map((item, index, all) => (
+                <React.Fragment key={item.href}>
+                  <BreadcrumbItem className="min-w-0">
+                    {index === all.length - 1 ? (
+                      <BreadcrumbPage className="truncate font-bold tracking-tight text-zinc-900">
+                        {item.label}
+                      </BreadcrumbPage>
                     ) : (
-                      <BreadcrumbLink asChild className="text-[13px] font-bold text-zinc-400 hover:text-zinc-800 transition-colors uppercase tracking-widest">
+                      <BreadcrumbLink asChild className="font-medium text-zinc-500 hover:text-zinc-900">
                         <Link href={item.href}>{item.label}</Link>
                       </BreadcrumbLink>
                     )}
                   </BreadcrumbItem>
-                  {index < breadcrumbItems.length - 1 && (
-                    <BreadcrumbSeparator className="text-zinc-300" />
-                  )}
+                  {index < all.length - 1 && <BreadcrumbSeparator className="text-zinc-300 [&>svg]:size-3.5" />}
                 </React.Fragment>
               ))}
             </BreadcrumbList>
           </Breadcrumb>
         </header>
-        <main className="flex flex-1 flex-col gap-4 p-4 pt-0">{children}</main>
+        <main className="flex flex-1 flex-col gap-4 p-4 pt-1">{children}</main>
       </SidebarInset>
     </SidebarProvider>
   );

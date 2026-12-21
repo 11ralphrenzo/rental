@@ -5,8 +5,10 @@ import {
   Check,
   ChevronDown,
   Download,
+  ExternalLink,
   Eye,
   FilePlus,
+  Link2,
   MoreHorizontal,
   Pencil,
   Trash2,
@@ -20,6 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { toast } from "sonner";
 import { Bill } from "@/models/bill";
 import { BillStatus } from "@/lib/enum";
 import { BillStatusOptions, billStatusStyle, cn } from "@/lib/utils";
@@ -84,6 +87,16 @@ function StatusMenu({ bill, onStatusChange }: { bill: Bill } & Pick<Actions, "on
   );
 }
 
+const copyPortalLink = async (renterId: string) => {
+  const url = `${window.location.origin}/r/${renterId}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast.success("Portal link copied to clipboard!");
+  } catch {
+    toast.error(`Couldn't copy. The link is ${url}`, { duration: 15000 });
+  }
+};
+
 function ActionMenu({ bill, ...actions }: { bill: Bill } & Actions) {
   return (
     // Not modal: the dialog or drawer an item opens has to be able to take focus
@@ -102,9 +115,19 @@ function ActionMenu({ bill, ...actions }: { bill: Bill } & Actions) {
           <Download className="size-3.5" /> Download PDF
         </DropdownMenuItem>
         {bill.renter && (
-          <DropdownMenuItem onSelect={() => actions.onNewFor(bill.renterId)}>
-            <FilePlus className="size-3.5" /> New bill for renter
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem onSelect={() => actions.onNewFor(bill.renterId)}>
+              <FilePlus className="size-3.5" /> New bill for renter
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <a href={`/r/${bill.renterId}`} target="_blank" rel="noopener noreferrer">
+                <ExternalLink className="size-3.5" /> Open renter portal
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => copyPortalLink(bill.renterId)}>
+              <Link2 className="size-3.5" /> Copy portal link
+            </DropdownMenuItem>
+          </>
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => actions.onDelete(bill)}>

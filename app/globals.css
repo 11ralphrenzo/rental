@@ -79,6 +79,14 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+
+  /* Data-viz series: the first three validated categorical slots (blue,
+     orange, aqua) plus a neutral for anything past three. */
+  --viz-blue: #257de0;
+  --viz-orange: #f47230;
+  --viz-aqua: #00b894;
+  --viz-muted: #9c9c9c;
+  --viz-axis: #c2c2c2;
 }
 
 .dark {
@@ -113,6 +121,12 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+
+  --viz-blue: #338ced;
+  --viz-orange: #e76624;
+  --viz-aqua: #00a888;
+  --viz-muted: #9c9c9c;
+  --viz-axis: #474747;
 }
 
 @layer base {

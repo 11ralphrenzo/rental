@@ -87,5 +87,7 @@ export async function createPublicRequest(
   };
 
   await newDoc.set(requestData);
+  // So "Your requests" shows it straight away
+  revalidatePath(`/r/${renterId}`);
   return { success: true };
 }

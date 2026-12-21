@@ -1,66 +1,72 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
-  X,
-  Wrench,
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
   HelpCircle,
-  AlertCircle,
+  Loader2,
+  MessageSquarePlus,
   MoreHorizontal,
   Send,
-  ChevronRight,
-  Loader2,
+  Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
 import { RequestType } from "@/models/request";
+import { cn } from "@/lib/utils";
 import { createPublicRequest } from "../actions";
+import { Sheet } from "./sheet";
 
-const REQUEST_TYPES: {
+export const REQUEST_TYPES: {
   value: RequestType;
   label: string;
   description: string;
-  icon: React.ReactNode;
-  color: string;
+  icon: typeof Wrench;
+  tone: string;
 }[] = [
   {
     value: "early_payment",
-    label: "Early Payment",
+    label: "Early payment",
     description: "I'd like to pay my bill ahead of schedule",
-    icon: <CreditCard className="w-5 h-5" />,
-    color: "from-emerald-500 to-teal-600",
+    icon: CreditCard,
+    tone: "bg-emerald-50 text-emerald-600",
   },
   {
     value: "maintenance",
     label: "Maintenance",
     description: "Report something that needs repair or fixing",
-    icon: <Wrench className="w-5 h-5" />,
-    color: "from-amber-500 to-orange-600",
+    icon: Wrench,
+    tone: "bg-amber-50 text-amber-600",
   },
   {
     value: "inquiry",
     label: "Inquiry",
     description: "Ask a question about my tenancy",
-    icon: <HelpCircle className="w-5 h-5" />,
-    color: "from-blue-500 to-indigo-600",
+    icon: HelpCircle,
+    tone: "bg-sky-50 text-sky-600",
   },
   {
     value: "concern",
     label: "Concern",
     description: "Raise a concern or complaint",
-    icon: <AlertCircle className="w-5 h-5" />,
-    color: "from-rose-500 to-pink-600",
+    icon: AlertCircle,
+    tone: "bg-rose-50 text-rose-600",
   },
   {
     value: "other",
     label: "Other",
     description: "Something else I need assistance with",
-    icon: <MoreHorizontal className="w-5 h-5" />,
-    color: "from-violet-500 to-purple-600",
+    icon: MoreHorizontal,
+    tone: "bg-violet-50 text-violet-600",
   },
 ];
 
-type Step = "select" | "compose";
+type RequestTypeOption = (typeof REQUEST_TYPES)[number];
+
+const field =
+  "w-full rounded-xl border border-border bg-muted/40 px-4 py-3 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-zinc-400 focus:bg-card focus:ring-[3px] focus:ring-zinc-900/10 sm:text-sm";
 
 export function PublicRequestModal({
   renterId,
@@ -71,191 +77,152 @@ export function PublicRequestModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const [step, setStep] = useState<Step>("select");
-  const [selectedType, setSelectedType] = useState<(typeof REQUEST_TYPES)[0] | null>(null);
+  const [selected, setSelected] = useState<RequestTypeOption | null>(null);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const subjectId = useId();
+  const messageId = useId();
 
   const reset = () => {
-    setStep("select");
-    setSelectedType(null);
+    setSelected(null);
     setSubject("");
     setMessage("");
   };
 
   const handleClose = () => {
     onClose();
-    setTimeout(reset, 300); // reset after animation
+    setTimeout(reset, 300); // let the sheet finish animating out first
   };
 
-  const handleSelectType = (type: (typeof REQUEST_TYPES)[0]) => {
-    setSelectedType(type);
-    setStep("compose");
-  };
-
-  const handleBack = () => {
-    setStep("select");
-    setSelectedType(null);
-  };
-
-  const handleSubmit = async () => {
-    if (!selectedType) return;
-    if (!subject.trim()) {
-      toast.error("Please enter a subject.");
-      return;
-    }
-    if (!message.trim()) {
-      toast.error("Please describe your request.");
-      return;
-    }
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selected) return;
+    if (!subject.trim()) return void toast.error("Please enter a subject.");
+    if (!message.trim()) return void toast.error("Please describe your request.");
 
     setLoading(true);
     try {
-      await createPublicRequest(renterId, selectedType.value, subject.trim(), message.trim());
+      await createPublicRequest(renterId, selected.value, subject.trim(), message.trim());
       toast.success("Request submitted! We'll get back to you shortly.");
       handleClose();
-    } catch (error: any) {
-      toast.error(error.message || "Failed to submit request.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to submit request.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <>
-      {/* ── Backdrop ──────────────────────────────────────────────────────── */}
-      {open && (
-        <div
-          className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm transition-opacity"
-          onClick={handleClose}
-        />
-      )}
-
-      {/* ── Modal Panel ───────────────────────────────────────────────────── */}
-      <div
-        className={`
-          fixed bottom-24 right-6 z-50 w-[360px] max-w-[calc(100vw-3rem)]
-          bg-white rounded-3xl shadow-[0_32px_64px_-12px_rgba(0,0,0,0.2)]
-          border border-zinc-100 overflow-hidden
-          transition-all duration-300 ease-out origin-bottom-right
-          ${open ? "opacity-100 scale-100 pointer-events-auto" : "opacity-0 scale-90 pointer-events-none"}
-        `}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-zinc-100">
-          <div className="flex items-center gap-2.5">
-            {step === "compose" && (
-              <button
-                onClick={handleBack}
-                className="w-7 h-7 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-500 hover:bg-zinc-200 transition-colors"
-              >
-                <ChevronRight className="w-4 h-4 rotate-180" />
-              </button>
-            )}
-            <div>
-              <h2 className="text-sm font-bold text-zinc-900 leading-tight">
-                {step === "select" ? "New Request" : selectedType?.label}
-              </h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                {step === "select"
-                  ? "What do you need help with?"
-                  : selectedType?.description}
-              </p>
-            </div>
-          </div>
+    <Sheet
+      open={open}
+      onClose={handleClose}
+      title={selected ? selected.label : "New request"}
+      description={selected ? selected.description : "What do you need help with?"}
+      icon={
+        selected ? (
+          <selected.icon className="size-5" aria-hidden />
+        ) : (
+          <MessageSquarePlus className="size-5" aria-hidden />
+        )
+      }
+      back={
+        selected ? (
           <button
-            onClick={handleClose}
-            className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center text-zinc-500 hover:bg-zinc-200 transition-colors"
+            type="button"
+            onClick={() => setSelected(null)}
+            aria-label="Choose a different type"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground outline-none transition-colors hover:bg-zinc-200 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            <X className="w-4 h-4" />
+            <ChevronLeft className="size-5" aria-hidden />
           </button>
-        </div>
-
-        {/* ── Step 1: Type selection ──────────────────────────────────────── */}
-        {step === "select" && (
-          <div className="p-3 space-y-1.5">
-            {REQUEST_TYPES.map((type) => (
+        ) : undefined
+      }
+    >
+      {!selected ? (
+        <ul className="space-y-1.5 px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-1">
+          {REQUEST_TYPES.map((type) => (
+            <li key={type.value}>
               <button
-                key={type.value}
-                onClick={() => handleSelectType(type)}
-                className="w-full flex items-center gap-3.5 px-4 py-3 rounded-2xl hover:bg-zinc-50 border border-transparent hover:border-zinc-100 transition-all group text-left"
+                type="button"
+                onClick={() => setSelected(type)}
+                className="flex w-full items-center gap-3.5 rounded-2xl px-3 py-3 text-left outline-none transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
-                <div
-                  className={`w-10 h-10 rounded-xl bg-gradient-to-br ${type.color} flex items-center justify-center text-white flex-shrink-0 shadow-sm group-hover:scale-105 transition-transform`}
+                <span
+                  className={cn(
+                    "flex size-11 shrink-0 items-center justify-center rounded-xl",
+                    type.tone,
+                  )}
                 >
-                  {type.icon}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-zinc-800">{type.label}</p>
-                  <p className="text-xs text-zinc-400 truncate">{type.description}</p>
-                </div>
-                <ChevronRight className="w-4 h-4 text-zinc-300 group-hover:text-zinc-500 transition-colors flex-shrink-0" />
+                  <type.icon className="size-5" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold text-foreground">{type.label}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {type.description}
+                  </span>
+                </span>
+                <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden />
               </button>
-            ))}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-4 px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-1"
+        >
+          <div className="space-y-1.5">
+            <label htmlFor={subjectId} className="text-sm font-medium text-foreground">
+              Subject
+            </label>
+            <input
+              id={subjectId}
+              type="text"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              placeholder={`A short title for your ${selected.label.toLowerCase()}`}
+              maxLength={80}
+              className={field}
+            />
           </div>
-        )}
 
-        {/* ── Step 2: Compose form ────────────────────────────────────────── */}
-        {step === "compose" && selectedType && (
-          <div className="p-4 space-y-3">
-            {/* Subject */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                Subject
-              </label>
-              <input
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder={`Brief title for your ${selectedType.label.toLowerCase()}...`}
-                maxLength={80}
-                className="w-full px-4 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-sm text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 focus:border-zinc-300 transition-all"
-              />
-            </div>
-
-            {/* Message */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                Details
-              </label>
-              <textarea
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                placeholder="Describe your request in detail..."
-                maxLength={500}
-                rows={4}
-                className="w-full px-4 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-sm text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 focus:border-zinc-300 transition-all resize-none"
-              />
-              <p className="text-xs text-zinc-400 text-right">{message.length}/500</p>
-            </div>
-
-            {/* Submit */}
-            <button
-              onClick={handleSubmit}
-              disabled={loading || !subject.trim() || !message.trim()}
-              className={`
-                w-full flex items-center justify-center gap-2 py-3 rounded-2xl
-                text-sm font-bold text-white transition-all
-                bg-gradient-to-br ${selectedType.color}
-                hover:opacity-90 active:scale-[0.98]
-                disabled:opacity-50 disabled:cursor-not-allowed shadow-sm
-              `}
-            >
-              {loading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Send className="w-4 h-4" />
-              )}
-              {loading ? "Submitting..." : "Submit Request"}
-            </button>
-
-            <p className="text-xs text-zinc-400 text-center">
-              We'll review your request and get back to you soon.
+          <div className="space-y-1.5">
+            <label htmlFor={messageId} className="text-sm font-medium text-foreground">
+              Details
+            </label>
+            <textarea
+              id={messageId}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="Tell us what's going on"
+              maxLength={500}
+              rows={4}
+              className={cn(field, "resize-none")}
+            />
+            <p className="text-right text-xs text-muted-foreground" aria-hidden>
+              {message.length}/500
             </p>
           </div>
-        )}
-      </div>
-    </>
+
+          <button
+            type="submit"
+            disabled={loading || !subject.trim() || !message.trim()}
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-zinc-950 text-sm font-semibold text-white outline-none transition hover:bg-zinc-800 active:scale-[0.98] focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {loading ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden />
+            ) : (
+              <Send className="size-4" aria-hidden />
+            )}
+            {loading ? "Submitting…" : "Submit request"}
+          </button>
+
+          <p className="text-center text-xs text-muted-foreground">
+            We&apos;ll review your request and get back to you soon.
+          </p>
+        </form>
+      )}
+    </Sheet>
   );
 }

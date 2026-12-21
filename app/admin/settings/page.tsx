@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useEffect, useId, useRef, useState } from "react";
+import { useForm, useFieldArray, type FieldErrors, type UseFormRegister, type UseFormSetValue, type UseFormWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAuth } from "@/context/AuthContext";
@@ -12,10 +12,12 @@ import { toast } from "sonner";
 import { auth } from "@/lib/firebaseClient";
 import { updateProfile } from "firebase/auth";
 import {
-  Save, User, AlertCircle, Plus, Trash2, CreditCard,
-  Upload, X, QrCode, ChevronDown, ChevronUp, Loader2,
+  Save, User, AlertCircle, Plus, Trash2, CreditCard, MessageCircle, Phone,
+  Upload, X, QrCode, ChevronDown, Loader2, Inbox,
 } from "lucide-react";
 import { PaymentChannel } from "@/models/admin";
+import { card } from "../components/dashboard-utils";
+import { cn } from "@/lib/utils";
 import jsQR from "jsqr";
 import QRCode from "react-qr-code";
 
@@ -56,6 +58,72 @@ const profileSchema = z.object({
 
 type FormValues = z.infer<typeof profileSchema>;
 
+// ─── SHARED PIECES ────────────────────────────────────────────────────────────
+const field = "h-9 rounded-lg border-zinc-200 text-sm";
+const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-primary/50";
+
+function Section({
+  icon: Icon,
+  tone,
+  title,
+  description,
+  action,
+  children,
+}: {
+  icon: typeof User;
+  tone: string;
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={cn(card, "p-4")}>
+      <div className="mb-3 flex items-center gap-3">
+        <div className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", tone)}>
+          <Icon className="size-4" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-bold tracking-tight">{title}</h2>
+          <p className="text-xs text-zinc-500">{description}</p>
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Field({
+  label,
+  hint,
+  error,
+  htmlFor,
+  children,
+}: {
+  label: React.ReactNode;
+  hint?: string;
+  error?: string;
+  htmlFor: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={htmlFor} className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700">
+        {label}
+        {hint && <span className="font-normal text-zinc-400">{hint}</span>}
+      </label>
+      {children}
+      {error && (
+        <p role="alert" className="flex items-center gap-1 text-[11px] font-semibold text-red-600">
+          <AlertCircle className="size-3" aria-hidden />
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ─── QR SCANNER BUTTON ─────────────────────────────────────────────────────────
 function QrScanner({
   current,
@@ -69,11 +137,19 @@ function QrScanner({
   const [scanning, setScanning] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const handleFile = async (file: File) => {
+  const handleFile = (file: File) => {
     setScanning(true);
     const reader = new FileReader();
+    reader.onerror = () => {
+      setScanning(false);
+      toast.error("Could not read that file");
+    };
     reader.onload = (e) => {
       const img = new Image();
+      img.onerror = () => {
+        setScanning(false);
+        toast.error("Could not open that image");
+      };
       img.onload = () => {
         const canvas = document.createElement("canvas");
         canvas.width = img.width;
@@ -84,10 +160,10 @@ function QrScanner({
           const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
           const code = jsQR(imageData.data, imageData.width, imageData.height);
           if (code) {
-             onScanned(code.data);
-             toast.success("QR code decoded successfully");
+            onScanned(code.data);
+            toast.success("QR code decoded successfully");
           } else {
-             toast.error("Could not find a valid QR code in the image");
+            toast.error("Could not find a valid QR code in the image");
           }
         }
         setScanning(false);
@@ -97,30 +173,43 @@ function QrScanner({
     reader.readAsDataURL(file);
   };
 
+  const fileInput = (
+    <input
+      ref={inputRef}
+      type="file"
+      accept="image/*"
+      className="hidden"
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        if (f) handleFile(f);
+        e.target.value = "";
+      }}
+    />
+  );
+
   if (current) {
     return (
       <div className="flex items-center gap-3">
-        <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-zinc-200 bg-zinc-50 shrink-0 flex items-center justify-center p-2">
-          <QRCode value={current} size={48} style={{ width: "100%", height: "100%" }} />
+        <div className="flex size-14 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white p-1.5">
+          <QRCode value={current} size={44} style={{ width: "100%", height: "100%" }} />
         </div>
-        <div className="flex flex-col gap-1.5">
+        <div className="flex gap-1.5">
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-600 hover:text-indigo-700 transition-colors"
+            className={cn("flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50", focus)}
           >
-            <Upload className="w-3 h-3" /> Replace
+            <Upload className="size-3" aria-hidden /> Replace
           </button>
           <button
             type="button"
             onClick={onRemoved}
-            className="flex items-center gap-1.5 text-[11px] font-bold text-red-500 hover:text-red-600 transition-colors"
+            className={cn("flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-xs font-semibold text-red-600 hover:bg-red-50", focus)}
           >
-            <X className="w-3 h-3" /> Remove
+            <X className="size-3" aria-hidden /> Remove
           </button>
         </div>
-        <input ref={inputRef} type="file" accept="image/*" className="hidden"
-          onChange={e => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = ''; }} />
+        {fileInput}
       </div>
     );
   }
@@ -130,12 +219,11 @@ function QrScanner({
       type="button"
       disabled={scanning}
       onClick={() => inputRef.current?.click()}
-      className="flex items-center gap-2 h-10 px-4 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/50 hover:bg-zinc-100 text-zinc-500 hover:text-zinc-700 text-xs font-semibold transition-all disabled:opacity-50"
+      className={cn("flex h-9 items-center gap-2 rounded-lg border border-dashed border-zinc-300 px-3 text-xs font-semibold text-zinc-600 hover:bg-zinc-50 disabled:opacity-50", focus)}
     >
-      {scanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
-      {scanning ? "Scanning..." : "Upload QR Image (optional)"}
-      <input ref={inputRef} type="file" accept="image/*" className="hidden"
-        onChange={e => { const f = e.target.files?.[0]; if (f) handleFile(f); e.target.value = ''; }} />
+      {scanning ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <QrCode className="size-3.5" aria-hidden />}
+      {scanning ? "Scanning..." : "Upload QR image"}
+      {fileInput}
     </button>
   );
 }
@@ -143,7 +231,6 @@ function QrScanner({
 // ─── CHANNEL CARD ─────────────────────────────────────────────────────────────
 function ChannelCard({
   index,
-  adminId,
   register,
   watch,
   setValue,
@@ -151,134 +238,109 @@ function ChannelCard({
   onRemove,
 }: {
   index: number;
-  adminId: string;
-  register: any;
-  watch: any;
-  setValue: any;
-  errors: any;
+  register: UseFormRegister<FormValues>;
+  watch: UseFormWatch<FormValues>;
+  setValue: UseFormSetValue<FormValues>;
+  errors: FieldErrors<FormValues>;
   onRemove: () => void;
 }) {
-  const [expanded, setExpanded] = useState(true);
+  const id = useId();
   const channel = watch(`payment_channels.${index}.channel`);
+  const accountNumber = watch(`payment_channels.${index}.account_number`);
   const qrData = watch(`payment_channels.${index}.qr_data`);
   const preset = getPreset(channel || "Other");
+  const channelErrors = errors.payment_channels?.[index];
+
+  // Saved channels start folded; a brand new, empty one starts open
+  const [expanded, setExpanded] = useState(!accountNumber);
+  const touch = { shouldDirty: true, shouldValidate: true } as const;
 
   return (
-    <div className="bg-zinc-50/60 border border-zinc-100 rounded-[20px] overflow-hidden">
-      {/* Card Header */}
-      <div className="flex items-center justify-between px-4 py-3">
+    <li className="overflow-hidden rounded-xl border border-zinc-200/70 bg-zinc-50/60">
+      <div className="flex items-center gap-1 pr-1.5">
         <button
           type="button"
-          onClick={() => setExpanded(v => !v)}
-          className="flex items-center gap-2.5 flex-1 text-left"
+          aria-expanded={expanded}
+          aria-controls={`${id}-panel`}
+          onClick={() => setExpanded((v) => !v)}
+          className={cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2 text-left", focus)}
         >
           <span
-            className="w-7 h-7 rounded-xl flex items-center justify-center text-[10px] font-black shrink-0"
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-black"
             style={{ background: preset.bg, color: preset.color }}
+            aria-hidden
           >
             {(channel || "?").charAt(0)}
           </span>
-          <span className="text-sm font-bold text-zinc-800">
-            {channel || "New Channel"}
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-bold leading-tight">{channel || "New channel"}</span>
+            <span className="block truncate text-xs tabular-nums text-zinc-500">
+              {accountNumber || "No account number yet"}
+            </span>
           </span>
-          {expanded
-            ? <ChevronUp className="w-3.5 h-3.5 text-zinc-400 ml-auto" />
-            : <ChevronDown className="w-3.5 h-3.5 text-zinc-400 ml-auto" />}
+          <ChevronDown
+            className={cn("size-4 shrink-0 text-zinc-400 transition-transform", expanded && "rotate-180")}
+            aria-hidden
+          />
         </button>
         <button
           type="button"
           onClick={onRemove}
-          className="ml-3 w-7 h-7 rounded-full hover:bg-red-50 flex items-center justify-center text-zinc-400 hover:text-red-500 transition-colors shrink-0"
+          aria-label={`Remove ${channel || "channel"}`}
+          className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-red-50 hover:text-red-600", focus)}
         >
-          <Trash2 className="w-3.5 h-3.5" />
+          <Trash2 className="size-4" aria-hidden />
         </button>
       </div>
 
       {expanded && (
-        <div className="px-4 pb-4 space-y-3 border-t border-zinc-100 pt-3">
-          {/* Channel Selector */}
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-bold text-zinc-600 ml-1">Channel</label>
-            <div className="flex flex-wrap gap-1.5">
-              {CHANNEL_PRESETS.map(p => (
+        <div id={`${id}-panel`} className="space-y-3 border-t border-zinc-200/70 bg-white p-3">
+          <div className="space-y-1">
+            <p id={`${id}-channel`} className="text-xs font-semibold text-zinc-700">Channel</p>
+            <div role="group" aria-labelledby={`${id}-channel`} className="flex flex-wrap gap-1.5">
+              {CHANNEL_PRESETS.map((p) => (
                 <button
                   key={p.label}
                   type="button"
-                  onClick={() => setValue(`payment_channels.${index}.channel`, p.label)}
-                  className="px-3 py-1 rounded-full text-[11px] font-bold border transition-all"
-                  style={channel === p.label
-                    ? { background: p.bg, color: p.color, borderColor: p.color + "40" }
-                    : { background: "white", color: "#71717A", borderColor: "#E4E4E7" }
-                  }
+                  aria-pressed={channel === p.label}
+                  onClick={() => setValue(`payment_channels.${index}.channel`, p.label, touch)}
+                  className={cn("h-7 rounded-full border px-3 text-xs font-semibold transition-colors", focus,
+                    channel !== p.label && "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50")}
+                  style={channel === p.label ? { background: p.bg, color: p.color, borderColor: p.color + "55" } : undefined}
                 >
                   {p.label}
                 </button>
               ))}
             </div>
-            {errors?.payment_channels?.[index]?.channel && (
-              <p className="text-[10px] text-red-500 font-bold pl-1 flex items-center gap-1">
-                <AlertCircle className="w-2.5 h-2.5" />
-                {errors.payment_channels[index].channel.message}
-              </p>
+            {channelErrors?.channel && (
+              <p role="alert" className="text-[11px] font-semibold text-red-600">{channelErrors.channel.message}</p>
             )}
           </div>
 
-          {/* Account Number */}
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-bold text-zinc-600 ml-1">
-              Account Number <span className="text-red-400">*</span>
-            </label>
-            <Input
-              className="h-11 px-4 rounded-xl bg-white border border-zinc-200/70 focus-visible:ring-4 focus-visible:ring-indigo-500/10 focus-visible:border-indigo-500 transition-all font-medium text-sm placeholder:text-zinc-400"
-              placeholder="e.g. 09123456789"
-              {...register(`payment_channels.${index}.account_number`)}
-            />
-            {errors?.payment_channels?.[index]?.account_number && (
-              <p className="text-[10px] text-red-500 font-bold pl-1 flex items-center gap-1">
-                <AlertCircle className="w-2.5 h-2.5" />
-                {errors.payment_channels[index].account_number.message}
-              </p>
-            )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={<>Account number <span className="text-red-500">*</span></>} htmlFor={`${id}-number`} error={channelErrors?.account_number?.message}>
+              <Input id={`${id}-number`} className={field} placeholder="e.g. 09123456789" {...register(`payment_channels.${index}.account_number`)} />
+            </Field>
+            <Field label="Account name" hint="(optional)" htmlFor={`${id}-name`}>
+              <Input id={`${id}-name`} className={field} placeholder="e.g. Juan Dela Cruz" {...register(`payment_channels.${index}.account_name`)} />
+            </Field>
           </div>
 
-          {/* Account Name (optional) */}
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-bold text-zinc-600 ml-1">
-              Account Name <span className="text-zinc-400 font-normal">(optional)</span>
-            </label>
-            <Input
-              className="h-11 px-4 rounded-xl bg-white border border-zinc-200/70 focus-visible:ring-4 focus-visible:ring-indigo-500/10 focus-visible:border-indigo-500 transition-all font-medium text-sm placeholder:text-zinc-400"
-              placeholder="e.g. Juan Dela Cruz"
-              {...register(`payment_channels.${index}.account_name`)}
-            />
-          </div>
+          <Field label="Instructions" hint="(optional)" htmlFor={`${id}-instructions`}>
+            <Input id={`${id}-instructions`} className={field} placeholder="e.g. Include unit # in remarks" {...register(`payment_channels.${index}.instructions`)} />
+          </Field>
 
-          {/* Instructions (optional) */}
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-bold text-zinc-600 ml-1">
-              Instructions <span className="text-zinc-400 font-normal">(optional)</span>
-            </label>
-            <Input
-              className="h-11 px-4 rounded-xl bg-white border border-zinc-200/70 focus-visible:ring-4 focus-visible:ring-indigo-500/10 focus-visible:border-indigo-500 transition-all font-medium text-sm placeholder:text-zinc-400"
-              placeholder="e.g. Include unit # in remarks"
-              {...register(`payment_channels.${index}.instructions`)}
-            />
-          </div>
-
-          {/* QR Code (optional) */}
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-bold text-zinc-600 ml-1">
-              QR Code <span className="text-zinc-400 font-normal">(optional)</span>
-            </label>
+          <div className="space-y-1">
+            <p className="text-xs font-semibold text-zinc-700">QR code <span className="font-normal text-zinc-400">(optional)</span></p>
             <QrScanner
               current={qrData}
-              onScanned={(data) => setValue(`payment_channels.${index}.qr_data`, data)}
-              onRemoved={() => setValue(`payment_channels.${index}.qr_data`, "")}
+              onScanned={(data) => setValue(`payment_channels.${index}.qr_data`, data, { shouldDirty: true })}
+              onRemoved={() => setValue(`payment_channels.${index}.qr_data`, "", { shouldDirty: true })}
             />
           </div>
         </div>
       )}
-    </div>
+    </li>
   );
 }
 
@@ -289,7 +351,7 @@ export default function SettingsPage() {
   const {
     register,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
     reset,
     watch,
     setValue,
@@ -343,9 +405,10 @@ export default function SettingsPage() {
       });
 
       if (user) login(user.accessToken, { ...user, name: data.name });
+      reset(data); // the saved values are the new baseline
       toast.success("Settings saved successfully");
-    } catch (error: any) {
-      toast.error(error.message || "Failed to save settings");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to save settings");
     }
   };
 
@@ -360,129 +423,69 @@ export default function SettingsPage() {
     } as PaymentChannel);
   };
 
+  const addButton = (
+    <button
+      type="button"
+      onClick={addChannel}
+      className={cn("flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-xs font-bold text-zinc-700 hover:bg-zinc-50", focus)}
+    >
+      <Plus className="size-3.5" aria-hidden /> Add
+    </button>
+  );
+
   return (
-    <div className="w-full max-w-2xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-10">
-      <div className="flex flex-col gap-2">
-        <h1 className="text-3xl font-black tracking-tight text-zinc-900">Settings</h1>
-        <p className="text-sm font-medium text-zinc-500">Manage your account preferences.</p>
+    <div className="mx-auto w-full max-w-2xl pb-6">
+      <div className="mb-3">
+        <h1 className="text-xl font-black leading-tight tracking-tight">Settings</h1>
+        <p className="text-xs text-zinc-500">Your profile, how renters reach you, and how they pay.</p>
       </div>
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-        {/* Profile Card */}
-        <div className="bg-white rounded-[32px] p-8 shadow-[0_8px_30px_-4px_rgba(0,0,0,0.04)] border border-zinc-100 flex flex-col transition-all hover:shadow-[0_8px_30px_-4px_rgba(0,0,0,0.08)]">
-          <div className="flex items-center gap-4 mb-6">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center">
-              <User className="w-6 h-6 text-indigo-500" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Profile Information</h2>
-              <p className="text-xs font-medium text-zinc-500">Update your personal details</p>
-            </div>
-          </div>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-3" noValidate>
+        <Section icon={User} tone="bg-zinc-100 text-zinc-700" title="Profile" description="Your name and contact links">
+          <div className="space-y-3">
+            <Field label="Full name" htmlFor="name" error={errors.name?.message}>
+              <Input id="name" className={field} placeholder="Enter your name" autoComplete="name" {...register("name")} />
+            </Field>
 
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-[13px] font-bold text-zinc-700 ml-1">Full Name</label>
-              <Input
-                className="h-14 px-5 rounded-2xl bg-zinc-50/50 border border-zinc-200/50 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-indigo-500/10 focus-visible:border-indigo-500 transition-all font-medium placeholder:text-zinc-400"
-                placeholder="Enter your name"
-                {...register("name")}
-              />
-              {errors.name && (
-                <p className="text-[11px] text-red-500 font-bold pl-2 flex items-center gap-1 mt-1.5">
-                  <AlertCircle className="w-3 h-3" />{errors.name.message}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="h-px w-full bg-zinc-100 my-6" />
-
-          <div className="space-y-5">
-            <div>
-              <h3 className="text-sm font-bold text-zinc-900">Social Contacts</h3>
-              <p className="text-xs font-medium text-zinc-500 mt-0.5">These links will be available to your renters in their portal.</p>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5 relative group">
-                <label className="text-[12px] font-bold text-zinc-700 ml-1 flex items-center gap-1.5">
-                  <span className="w-4 h-4 rounded-full bg-[#0084FF]/10 flex items-center justify-center">
-                    <svg className="w-2.5 h-2.5 text-[#0084FF]" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M12 2C6.477 2 2 6.14 2 11.25c0 2.91 1.488 5.495 3.792 7.152.122.088.2.228.21.378l.18 2.684a.434.434 0 00.672.316l2.918-1.925a.438.438 0 01.353-.06c1.17.333 2.454.515 3.875.515 5.523 0 10-4.14 10-9.25S17.523 2 12 2zm1.09 12.63l-2.42-2.59-4.73 2.59 5.2-5.5 2.5 2.59 4.65-2.59-5.2 5.5z"/>
-                    </svg>
-                  </span>
-                  Messenger
-                </label>
-                <Input
-                  className="h-14 pl-5 pr-5 rounded-2xl bg-zinc-50/50 border border-zinc-200/50 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-[#0084FF]/10 focus-visible:border-[#0084FF] transition-all font-medium placeholder:text-zinc-400"
-                  placeholder="m.me/username"
-                  {...register("messenger")}
-                />
-              </div>
-              <div className="space-y-1.5 relative group">
-                <label className="text-[12px] font-bold text-zinc-700 ml-1 flex items-center gap-1.5">
-                  <span className="w-4 h-4 rounded-full bg-[#7360F2]/10 flex items-center justify-center">
-                    <svg className="w-2.5 h-2.5 text-[#7360F2]" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M21.05 15.68c-.62-.16-1.91-.48-2.61-.59-.28-.05-.58.05-.75.25l-1.35 1.55c-2.48-1.2-4.47-3.09-5.75-5.5l1.64-1.25c.22-.16.32-.47.28-.75-.09-.69-.4-1.95-.55-2.56-.16-.62-.51-.62-1.01-.62-1.27.02-2.31.25-2.73 1.1-.38.77-.38 1.94 1.34 4.8 1.83 3.01 4.28 5.17 7.04 5.75 1.05.21 2.05-.1 2.7-.6.63-.48.72-1.56.74-2.85 0-.5-.03-.84-.66-1.02z" />
-                    </svg>
-                  </span>
-                  Viber
-                </label>
-                <Input
-                  className="h-14 pl-5 pr-5 rounded-2xl bg-zinc-50/50 border border-zinc-200/50 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-[#7360F2]/10 focus-visible:border-[#7360F2] transition-all font-medium placeholder:text-zinc-400"
-                  placeholder="+639123456789"
-                  {...register("viber")}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Payment Channels Card */}
-        <div className="bg-white rounded-[32px] p-8 shadow-[0_8px_30px_-4px_rgba(0,0,0,0.04)] border border-zinc-100 transition-all hover:shadow-[0_8px_30px_-4px_rgba(0,0,0,0.08)]">
-          <div className="flex items-center justify-between mb-6">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 flex items-center justify-center">
-                <CreditCard className="w-6 h-6 text-emerald-500" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Payment Channels</h2>
-                <p className="text-xs font-medium text-zinc-500">Renters see these when they tap "How to Pay"</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={addChannel}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[12px] font-bold transition-colors border border-emerald-100"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add
-            </button>
-          </div>
-
-          {fields.length === 0 ? (
-            <div className="border-2 border-dashed border-zinc-100 rounded-[20px] py-10 flex flex-col items-center gap-3 text-center">
-              <div className="w-10 h-10 rounded-2xl bg-zinc-100 flex items-center justify-center">
-                <CreditCard className="w-5 h-5 text-zinc-400" />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-zinc-500">No payment channels yet</p>
-                <p className="text-xs text-zinc-400 mt-0.5">Add at least one so renters know where to send payment.</p>
-              </div>
-              <button
-                type="button"
-                onClick={addChannel}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold transition-colors mt-1"
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field
+                htmlFor="messenger"
+                label={<><MessageCircle className="size-3.5 text-[#0084FF]" aria-hidden /> Messenger</>}
               >
-                <Plus className="w-3.5 h-3.5" /> Add Channel
-              </button>
+                <Input id="messenger" className={field} placeholder="m.me/username" {...register("messenger")} />
+              </Field>
+              <Field
+                htmlFor="viber"
+                label={<><Phone className="size-3.5 text-[#7360F2]" aria-hidden /> Viber</>}
+              >
+                <Input id="viber" className={field} placeholder="+639123456789" inputMode="tel" {...register("viber")} />
+              </Field>
+            </div>
+            <p className="text-xs text-zinc-500">Renters see these links in their portal.</p>
+          </div>
+        </Section>
+
+        <Section
+          icon={CreditCard}
+          tone="bg-emerald-50 text-emerald-600"
+          title="Payment channels"
+          description="Shown to renters under “How to pay”"
+          action={fields.length > 0 ? addButton : undefined}
+        >
+          {fields.length === 0 ? (
+            <div className="flex items-center gap-3 rounded-xl border border-dashed border-zinc-200 px-3 py-3">
+              <Inbox className="size-5 shrink-0 text-zinc-400" aria-hidden />
+              <p className="min-w-0 flex-1 text-xs text-zinc-500">
+                No channels yet. Add one so renters know where to send payment.
+              </p>
+              {addButton}
             </div>
           ) : (
-            <div className="space-y-3">
+            <ul className="space-y-2">
               {fields.map((field, index) => (
                 <ChannelCard
                   key={field.id}
                   index={index}
-                  adminId={user?.id || "unknown"}
                   register={register}
                   watch={watch}
                   setValue={setValue}
@@ -490,43 +493,37 @@ export default function SettingsPage() {
                   onRemove={() => remove(index)}
                 />
               ))}
-            </div>
+            </ul>
           )}
-        </div>
+        </Section>
 
-        {/* Renter Permissions Card */}
-        <div className="bg-white rounded-[32px] p-8 shadow-[0_8px_30px_-4px_rgba(0,0,0,0.04)] border border-zinc-100 flex flex-col transition-all hover:shadow-[0_8px_30px_-4px_rgba(0,0,0,0.08)]">
-          <div className="flex items-center gap-4 mb-6">
-            <div className="w-12 h-12 rounded-2xl bg-amber-50 flex items-center justify-center">
-              <AlertCircle className="w-6 h-6 text-amber-500" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Renter Permissions</h2>
-              <p className="text-xs font-medium text-zinc-500">Manage what renters can do</p>
-            </div>
+        <section className={cn(card, "flex items-center gap-3 p-4")}>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-bold tracking-tight">Renter requests</h2>
+            <p id="allow-requests-desc" className="text-xs text-zinc-500">
+              Let renters send maintenance, inquiry and payment requests from their portal.
+            </p>
           </div>
-          
-          <div className="flex items-center justify-between p-4 bg-zinc-50 rounded-2xl border border-zinc-100">
-            <div>
-              <p className="text-sm font-bold text-zinc-900">Allow Renter Requests</p>
-              <p className="text-xs text-zinc-500 mt-0.5">Let renters send maintenance, inquiry, and payment requests from their portal.</p>
-            </div>
-            <label className="relative inline-flex items-center cursor-pointer ml-4">
-              <input type="checkbox" className="sr-only peer" {...register("allow_requests")} />
-              <div className="w-11 h-6 bg-zinc-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-indigo-500/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600 transition-colors"></div>
-            </label>
-          </div>
-        </div>
+          <label className="relative inline-flex shrink-0 cursor-pointer items-center">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="Allow renter requests"
+              aria-describedby="allow-requests-desc"
+              className="peer sr-only"
+              {...register("allow_requests")}
+            />
+            <span className="h-6 w-11 rounded-full bg-zinc-200 transition-colors peer-checked:bg-zinc-900 peer-focus-visible:ring-[3px] peer-focus-visible:ring-primary/50 after:absolute after:left-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:shadow-sm after:transition-all after:content-[''] peer-checked:after:translate-x-5" />
+          </label>
+        </section>
 
-        {/* Save Button */}
-        <Button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full h-14 rounded-2xl bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-sm shadow-[0_8px_20px_-4px_rgba(0,0,0,0.1)] transition-all flex items-center justify-center gap-2"
-        >
-          <Save className="w-4 h-4" />
-          {isSubmitting ? "Saving changes..." : "Save Changes"}
-        </Button>
+        <div className="sticky bottom-0 -mx-1 flex items-center justify-end gap-3 bg-gradient-to-t from-background via-background to-transparent px-1 pb-1 pt-4">
+          {isDirty && <p className="text-xs font-medium text-zinc-500">You have unsaved changes</p>}
+          <Button type="submit" disabled={isSubmitting || !isDirty} className="h-9 rounded-lg px-4 text-sm font-bold">
+            {isSubmitting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />}
+            {isSubmitting ? "Saving..." : "Save changes"}
+          </Button>
+        </div>
       </form>
     </div>
   );
