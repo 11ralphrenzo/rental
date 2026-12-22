@@ -22,6 +22,9 @@ import {
 import { Bill } from "@/models/bill";
 import { Renter } from "@/models/renter";
 import { Utility } from "@/models/utility";
+import { Connection, MainBill, MeterReading } from "@/models/connection";
+import { rateFor } from "../../utilities/components/connections";
+import { readingsOf } from "../../utilities/components/readings";
 import { BillStatus } from "@/lib/enum";
 import { BillStatusOptions } from "@/lib/utils";
 import {
@@ -46,6 +49,9 @@ type Line = {
   prev: number | null;
   curr: number | null;
   total: number;
+  /** Set when Current came from a saved reading, which is the day it was read */
+  readOn?: string;
+  readValue?: number;
 };
 
 type Values = {
@@ -73,6 +79,9 @@ export default function BillForm({
   renters,
   utilities,
   bills,
+  connections = [],
+  papers = [],
+  readings = [],
   onSave,
   onDelete,
   onPdf,
@@ -85,20 +94,65 @@ export default function BillForm({
   renters: Renter[];
   utilities: Utility[];
   bills: Bill[];
+  /** Main meters and their papers: a house on one is billed at that meter's rate */
+  connections?: Connection[];
+  papers?: MainBill[];
+  /** Sub-meter readings entered on the Utilities page, used to fill in a new bill */
+  readings?: MeterReading[];
   onSave: (data: Bill) => Promise<void>;
   onDelete: () => void;
   onPdf: (action: "view" | "download") => void;
   onClose: () => void;
 }) {
-  const lineFor = (utility: Utility, renter: string, options?: { before?: Date; excludeId?: string }): Line => ({
-    utilityId: utility.id,
-    name: utility.name,
-    unit: utility.unit ?? "",
-    rate: utility.rate,
-    prev: lastReading(bills, renter, utility.id, options),
-    curr: null,
-    total: 0,
-  });
+  const lineFor = (utility: Utility, renter: string, options?: { before?: Date; excludeId?: string }): Line => {
+    const house = renters.find((r) => r.id === renter)?.propertyId;
+    let prev = lastReading(bills, renter, utility.id, options);
+    let curr: number | null = null;
+    let readOn: string | undefined;
+    let readValue: number | undefined;
+
+    // A new bill picks up the readings taken on the Utilities page
+    if (!options && house) {
+      const [latest, before] = readingsOf(readings, house, utility.id).filter(
+        (r) => (toDate(r.date)?.getTime() ?? 0) <= Date.now(),
+      );
+      if (latest && latest.previousValue != null) {
+        // The From and To readings were entered together, so use them as they are
+        prev = latest.previousValue;
+        if (lastReading(bills, renter, utility.id, options) !== latest.value) {
+          curr = latest.value;
+          readOn = toInput(latest.date);
+          readValue = latest.value;
+        }
+      } else if (latest && prev > 0 && latest.value > prev) {
+        curr = latest.value;
+        readOn = toInput(latest.date);
+        readValue = latest.value;
+      } else if (latest && prev === 0) {
+        // With no earlier bill, one reading is only a starting point
+        prev = before ? before.value : latest.value;
+        if (before) {
+          curr = latest.value;
+          readOn = toInput(latest.date);
+          readValue = latest.value;
+        }
+      }
+    }
+
+    return {
+      utilityId: utility.id,
+      name: utility.name,
+      unit: utility.unit ?? "",
+      rate:
+        rateFor(connections, papers, utility.id, house) ??
+        utility.rate,
+      prev,
+      curr,
+      total: 0,
+      readOn,
+      readValue,
+    };
+  };
 
   // What a new bill starts with once the renter is known
   const startFor = (id: string) => {
@@ -420,6 +474,10 @@ export default function BillForm({
                       {error ? (
                         <p className="mt-1 text-[11px] font-bold text-red-600">
                           {error.curr?.message ?? error.prev?.message ?? error.rate?.message}
+                        </p>
+                      ) : values.utilities?.[index]?.readOn && values.utilities?.[index]?.curr === values.utilities?.[index]?.readValue ? (
+                        <p className="mt-1 text-[11px] text-zinc-500">
+                          Current is the reading taken on {values.utilities[index].readOn}.
                         </p>
                       ) : (
                         unread && <p className="mt-1 text-[11px] text-zinc-500">No current reading: nothing charged.</p>

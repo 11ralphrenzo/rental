@@ -11,32 +11,26 @@ import {
   UpdateUtility,
 } from "@/services/utility-service";
 import { GetAllBills } from "@/services/bills-service";
+import { GetAllProperties } from "@/services/property-service";
+import { GetAllConnections, GetAllMainBills, GetAllReadings } from "@/services/connection-service";
 import { Utility } from "@/models/utility";
 import { Bill } from "@/models/bill";
+import { Property } from "@/models/property";
+import { Connection, MainBill, MeterReading } from "@/models/connection";
 import { cn, handleAxiosError } from "@/lib/utils";
 import { useAlertDialog } from "@/context/AlertDialogContext";
-import { card, peso, PERIODS, saveCsv } from "../components/dashboard-utils";
-import { Chip, Filter, Empty, Placeholder, StatTile } from "../components/shared";
+import { card, peso, PERIODS, plural, saveCsv } from "../components/dashboard-utils";
+import { Filter, Empty, Placeholder, StatTile } from "../components/shared";
 import UtilityForm from "./components/utility-form";
-import { UtilityRow, UtilityTable } from "./components/utility-list";
+import { UtilityRow } from "./components/utility-list";
 import { noUsage, usageByUtility } from "./components/usage";
+import { meterStats } from "./components/connections";
+import MetersTab from "./components/meters-tab";
 
-const SORTS = [
-  { value: "name", label: "Name" },
-  { value: "billed", label: "Most billed" },
-  { value: "rate-desc", label: "Rate: high to low" },
-  { value: "rate-asc", label: "Rate: low to high" },
+const GROUPS = [
+  { value: "utility", label: "Utility" },
+  { value: "place", label: "Place" },
 ];
-
-const byName = (a: UtilityRow, b: UtilityRow) =>
-  (a.utility.name || "").localeCompare(b.utility.name || "", undefined, { numeric: true });
-
-const compare: Record<string, (a: UtilityRow, b: UtilityRow) => number> = {
-  name: byName,
-  billed: (a, b) => (b.usage?.amount ?? 0) - (a.usage?.amount ?? 0) || byName(a, b),
-  "rate-desc": (a, b) => (b.utility.rate || 0) - (a.utility.rate || 0) || byName(a, b),
-  "rate-asc": (a, b) => (a.utility.rate || 0) - (b.utility.rate || 0) || byName(a, b),
-};
 
 const PRESETS = [
   { name: "Electricity", unit: "kWh" },
@@ -50,19 +44,26 @@ export default function Page() {
   // null = not loaded yet, which is not the same as "none"
   const [utilities, setUtilities] = useState<Utility[] | null>(null);
   const [bills, setBills] = useState<Bill[] | null>(null);
+  const [properties, setProperties] = useState<Property[] | null>(null);
+  const [connections, setConnections] = useState<Connection[] | null>(null);
+  const [papers, setPapers] = useState<MainBill[] | null>(null);
+  const [readings, setReadings] = useState<MeterReading[]>([]);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(true);
   const [form, setForm] = useState<Partial<Utility> | null>(null);
 
   const [search, setSearch] = useState("");
   const [period, setPeriod] = useState("all");
-  const [billing, setBilling] = useState<"all" | "billed" | "unbilled">("all");
-  const [sort, setSort] = useState("name");
+  const [group, setGroup] = useState<"utility" | "place">("utility");
 
   const load = useCallback(async () => {
     const results = await Promise.allSettled([
       GetAllUtilities().then((res) => setUtilities(res.data)),
       GetAllBills().then((res) => setBills(res.data)),
+      GetAllProperties().then((res) => setProperties(res.data)),
+      GetAllConnections().then((res) => setConnections(res.data)),
+      GetAllMainBills().then((res) => setPapers(res.data)),
+      GetAllReadings().then((res) => setReadings(res.data)),
     ]);
     setFailed(results.some((r) => r.status === "rejected"));
     setRefreshing(false);
@@ -158,28 +159,19 @@ export default function Page() {
     utility,
     usage: usage ? usage.get(utility.id) ?? noUsage() : null,
   }));
-  const billed = all.filter((row) => (row.usage?.bills ?? 0) > 0);
-  const unbilled = usage ? all.length - billed.length : 0;
-  const totalBilled = billed.reduce((sum, row) => sum + row.usage!.amount, 0);
-  const top = [...billed].sort(compare.billed)[0];
+  const totalBilled = all.reduce((sum, row) => sum + (row.usage?.amount ?? 0), 0);
 
   const periodName = PERIODS.find((p) => p.value === period)?.label.toLowerCase() ?? period;
 
-  // Search narrows the list first, so the chip counts reflect it
   const needle = search.trim().toLowerCase();
-  const searched = all.filter(({ utility }) =>
-    `${utility.name} ${utility.unit ?? ""}`.toLowerCase().includes(needle),
-  );
-  const matches = (row: UtilityRow, filter: typeof billing) =>
-    filter === "all" || !row.usage || (row.usage.bills > 0) === (filter === "billed");
+  const rows = all.filter(({ utility }) => `${utility.name} ${utility.unit ?? ""}`.toLowerCase().includes(needle));
+  const stats = connections && papers && properties ? meterStats(connections, papers, properties) : null;
 
-  const rows = searched.filter((row) => matches(row, billing)).sort(compare[sort]);
-
-  const filtered = !!needle || billing !== "all" || period !== "all";
+  const filtered = !!needle || period !== "all" || group !== "utility";
   const clearFilters = () => {
     setSearch("");
-    setBilling("all");
     setPeriod("all");
+    setGroup("utility");
   };
 
   const exportCsv = () =>
@@ -204,7 +196,7 @@ export default function Page() {
         <div className="mr-auto px-1">
           <h1 className="text-xl font-black leading-tight tracking-tight">Utilities</h1>
           <p className="text-xs font-medium text-zinc-500">
-            Rates used on new bills
+            Standard rates, main meters and the utility companies&apos; billing papers
           </p>
         </div>
         <button
@@ -259,31 +251,33 @@ export default function Page() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile
-          label="Billed for utilities"
+          label="Billed to renters"
           value={ready ? peso(totalBilled) : null}
           detail={ready ? `${periodName}, excl. cancelled` : null}
           failed={failed}
           dark
         />
         <StatTile
-          label="Utilities"
-          value={utilities && String(utilities.length)}
-          detail={ready ? `${billed.length} billed, ${periodName}` : null}
+          label="Unpaid to utility companies"
+          value={stats ? peso(stats.unpaidTotal) : null}
+          detail={
+            stats
+              ? `${plural(stats.unpaidCount, "paper")}${stats.overdueCount ? `, ${stats.overdueCount} overdue` : ""}`
+              : null
+          }
           failed={failed}
         />
         <StatTile
-          label="Biggest charge"
-          value={ready ? top?.utility.name ?? "None" : null}
-          detail={ready ? (top ? `${peso(top.usage!.amount)}, ${periodName}` : "Nothing billed yet") : null}
+          label="Readings to take"
+          value={stats ? String(stats.toRead.length) : null}
+          detail={stats ? (stats.toRead.some((r) => r.days < 0) ? "some are late" : "due within 7 days") : null}
           failed={failed}
         />
         <StatTile
-          label="Not billed"
-          value={ready ? String(unbilled) : null}
-          detail={ready ? `no charges, ${periodName}` : null}
+          label="Houses with no meter"
+          value={stats ? String(stats.unlinked) : null}
+          detail={stats ? "billed the standard rate" : null}
           failed={failed}
-          active={billing === "unbilled"}
-          onClick={() => setBilling(billing === "unbilled" ? "all" : "unbilled")}
         />
       </div>
 
@@ -293,8 +287,8 @@ export default function Page() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Name or unit"
-            aria-label="Search utilities"
+            placeholder="Utility, meter, provider"
+            aria-label="Search utilities and main meters"
             className="w-full min-w-0 bg-transparent text-base outline-none sm:text-xs"
           />
           {search && (
@@ -305,26 +299,7 @@ export default function Page() {
         </label>
 
         <Filter label="Period" value={period} onChange={setPeriod} options={PERIODS} />
-        <Filter label="Sort by" value={sort} onChange={setSort} options={SORTS} />
-
-        {usage && <div className="flex gap-1.5 overflow-x-auto">
-          {(
-            [
-              ["all", "All"],
-              ["billed", "Billed"],
-              ["unbilled", "Not billed"],
-            ] as const
-          ).map(([value, title]) => (
-            <Chip
-              key={value}
-              active={billing === value}
-              count={searched.filter((row) => matches(row, value)).length}
-              onClick={() => setBilling(value)}
-            >
-              {title}
-            </Chip>
-          ))}
-        </div>}
+        <Filter label="Group by" value={group} onChange={(v) => setGroup(v as "utility" | "place")} options={GROUPS} />
 
         {filtered && (
           <button
@@ -355,20 +330,22 @@ export default function Page() {
             ))}
           </div>
         </div>
-      ) : rows.length === 0 ? (
-        <div className={cn(card, "py-6")}>
-          <Empty>No utilities match these filters.</Empty>
-          <button
-            type="button"
-            onClick={clearFilters}
-            className="mx-auto block rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-700"
-          >
-            Clear filters
-          </button>
-        </div>
       ) : (
-        <UtilityTable
-          rows={rows}
+        <MetersTab
+          utilities={utilities}
+          properties={properties ?? []}
+          bills={bills}
+          connections={properties ? connections : null}
+          papers={papers}
+          readings={readings}
+          setReadings={setReadings}
+          setConnections={setConnections}
+          setPapers={setPapers}
+          failed={failed}
+          rows={all}
+          group={group}
+          search={search}
+          usageLabel={periodName}
           onEdit={setForm}
           onDuplicate={duplicate}
           onDelete={confirmDelete}

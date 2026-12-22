@@ -13,7 +13,7 @@ import { auth } from "@/lib/firebaseClient";
 import { updateProfile } from "firebase/auth";
 import {
   Save, User, AlertCircle, Plus, Trash2, CreditCard, MessageCircle, Phone,
-  Upload, X, QrCode, ChevronDown, Loader2, Inbox,
+  Upload, X, QrCode, ChevronDown, Loader2, Inbox, Bell,
 } from "lucide-react";
 import { PaymentChannel } from "@/models/admin";
 import { card } from "../components/dashboard-utils";
@@ -54,6 +54,7 @@ const profileSchema = z.object({
   viber: z.string().optional(),
   payment_channels: z.array(paymentChannelSchema),
   allow_requests: z.boolean(),
+  reminder_email: z.union([z.literal(""), z.string().email("Enter a valid email address")]),
 });
 
 type FormValues = z.infer<typeof profileSchema>;
@@ -364,6 +365,7 @@ export default function SettingsPage() {
       viber: "",
       payment_channels: [],
       allow_requests: true,
+      reminder_email: "",
     },
   });
 
@@ -384,6 +386,7 @@ export default function SettingsPage() {
             viber: data.viber || "",
             payment_channels: data.payment_channels || [],
             allow_requests: data.allow_requests ?? true,
+            reminder_email: data.reminder_email || "",
           });
         })
         .catch(console.error);
@@ -402,6 +405,7 @@ export default function SettingsPage() {
         viber: data.viber,
         payment_channels: data.payment_channels,
         allow_requests: data.allow_requests,
+        reminder_email: data.reminder_email,
       });
 
       if (user) login(user.accessToken, { ...user, name: data.name });
@@ -495,6 +499,17 @@ export default function SettingsPage() {
               ))}
             </ul>
           )}
+        </Section>
+
+        <Section
+          icon={Bell}
+          tone="bg-amber-50 text-amber-600"
+          title="Email reminders"
+          description="A daily email when bills or meter readings are due, or a reading looks wrong"
+        >
+          <Field label="Send reminders to" hint="(leave empty to turn off)" htmlFor="reminder_email" error={errors.reminder_email?.message}>
+            <Input id="reminder_email" type="email" className={field} placeholder="you@example.com" autoComplete="email" {...register("reminder_email")} />
+          </Field>
         </Section>
 
         <section className={cn(card, "flex items-center gap-3 p-4")}>

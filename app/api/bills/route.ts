@@ -1,4 +1,6 @@
+import { FieldValue } from "firebase-admin/firestore";
 import { db } from "@/lib/firebaseAdmin";
+import { BillStatus } from "@/lib/enum";
 import { Bill } from "@/models/bill";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyToken } from "../middleware/auth";
@@ -86,6 +88,8 @@ export async function POST(req: NextRequest) {
         customCharges: customCharges || [],
         total,
         status,
+        // When a bill is entered already paid, that is the day it was paid
+        paidAt: status === BillStatus.PAID ? new Date() : undefined,
         adminId: tokenData.id,
         createdAt: new Date()
       }).filter(([_, v]) => v !== undefined && v !== null && (typeof v !== 'number' || !Number.isNaN(v)))
@@ -143,7 +147,7 @@ export async function PUT(req: NextRequest) {
         return NextResponse.json({ message: "Forbidden" }, { status: 403 });
     }
 
-    const updateData = Object.fromEntries(
+    const updateData: Record<string, unknown> = Object.fromEntries(
       Object.entries({
         renterId,
         month,
@@ -155,6 +159,11 @@ export async function PUT(req: NextRequest) {
         updatedAt: new Date(),
       }).filter(([_, v]) => v !== undefined && v !== null && (typeof v !== 'number' || !Number.isNaN(v)))
     );
+    // Remember the day a bill became paid, and forget it if the bill is reopened
+    const wasPaid = docSnap.data()?.status === BillStatus.PAID;
+    if (status === BillStatus.PAID && !wasPaid) updateData.paidAt = new Date();
+    else if (status && status !== BillStatus.PAID && wasPaid) updateData.paidAt = FieldValue.delete();
+
     await docRef.update(updateData);
     
     const updatedDoc = await docRef.get();
@@ -192,4 +201,5 @@ export const formatResponse = (bill: Bill) => ({
   customCharges: bill.customCharges || [],
   total: bill.total,
   status: bill.status,
+  paidAt: bill.paidAt,
 });

@@ -1,17 +1,11 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { format } from "date-fns";
-import { Check, ChevronRight, Copy, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { Check, Pencil, X } from "lucide-react";
 import { Utility } from "@/models/utility";
 import { cn } from "@/lib/utils";
-import { card, peso, plural } from "../../components/dashboard-utils";
+import { peso } from "../../components/dashboard-utils";
 import { Usage } from "./usage";
 
 export type UtilityRow = {
@@ -20,7 +14,7 @@ export type UtilityRow = {
   usage: Usage | null;
 };
 
-type Actions = {
+export type Actions = {
   onEdit: (utility: Utility) => void;
   onDuplicate: (utility: Utility) => void;
   onDelete: (utility: Utility) => void;
@@ -30,9 +24,9 @@ type Actions = {
 export const quantity = (amount: number, unit?: string) =>
   `${amount.toLocaleString("en-PH", { maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ""}`;
 
-const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-primary/50";
+export const focus = "outline-none focus-visible:ring-[3px] focus-visible:ring-primary/50";
 
-function RateCell({ utility, onRateChange }: { utility: Utility } & Pick<Actions, "onRateChange">) {
+export function RateCell({ utility, onRateChange }: { utility: Utility } & Pick<Actions, "onRateChange">) {
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -90,7 +84,7 @@ function RateCell({ utility, onRateChange }: { utility: Utility } & Pick<Actions
   );
 }
 
-function Readings({ utility, usage }: { utility: Utility; usage: Usage }) {
+export function Readings({ utility, usage }: { utility: Utility; usage: Usage }) {
   if (usage.readings.length === 0) {
     return <p className="py-2 text-center text-xs text-zinc-500">No readings on any bill yet.</p>;
   }
@@ -118,98 +112,6 @@ function Readings({ utility, usage }: { utility: Utility; usage: Usage }) {
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-export function UtilityTable({ rows, ...actions }: { rows: UtilityRow[] } & Actions) {
-  const [open, setOpen] = useState<string | null>(null);
-
-  return (
-    <div className={cn(card, "p-2")}>
-      <table className="w-full text-xs">
-        <thead className="border-b border-zinc-100 text-left text-[10px] uppercase tracking-wider text-zinc-500">
-          <tr>
-            <th className="px-2 py-1.5 font-bold">Utility</th>
-            <th className="px-2 py-1.5 text-right font-bold">Rate</th>
-            <th className="hidden px-2 py-1.5 text-right font-bold md:table-cell">Used</th>
-            <th className="px-2 py-1.5 text-right font-bold">Billed</th>
-            <th className="hidden px-2 py-1.5 font-bold lg:table-cell">Last billed</th>
-            <th className="w-8">
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-50">
-          {rows.map(({ utility, usage }) => {
-            const expanded = open === utility.id && !!usage;
-            return (
-              <Fragment key={utility.id}>
-                <tr className="hover:bg-zinc-50/70">
-                  {/* w-full + max-w-0 lets long names truncate */}
-                  <td className="w-full max-w-0 py-1.5 pr-2">
-                    <button
-                      type="button"
-                      onClick={() => setOpen(expanded ? null : utility.id)}
-                      disabled={!usage}
-                      aria-expanded={expanded}
-                      title="Show readings"
-                      className={cn("flex w-full items-center gap-1.5 rounded-lg px-1 text-left", focus)}
-                    >
-                      <ChevronRight className={cn("size-4 shrink-0 text-zinc-400 transition-transform", expanded && "rotate-90")} aria-hidden />
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-bold">{utility.name}</span>
-                        <span className="block truncate text-[11px] text-zinc-500">
-                          per {utility.unit || "unit"}
-                          {usage && ` · ${plural(usage.bills, "bill")}`}
-                        </span>
-                      </span>
-                    </button>
-                  </td>
-                  <td className="whitespace-nowrap px-1 text-right">
-                    <RateCell utility={utility} onRateChange={actions.onRateChange} />
-                  </td>
-                  <td className="hidden whitespace-nowrap px-2 text-right tabular-nums text-zinc-600 md:table-cell">
-                    {usage?.used ? quantity(usage.used, utility.unit) : "—"}
-                  </td>
-                  <td className="whitespace-nowrap px-2 text-right font-bold tabular-nums">
-                    {usage ? peso(usage.amount) : "—"}
-                  </td>
-                  <td className="hidden whitespace-nowrap px-2 text-zinc-600 lg:table-cell">
-                    {!usage ? "—" : usage.lastBilled ? format(usage.lastBilled, "MMM yyyy") : "Never"}
-                  </td>
-                  <td className="pr-1">
-                    {/* Not modal: the dialog or drawer an item opens has to be able to take focus */}
-                    <DropdownMenu modal={false}>
-                      <DropdownMenuTrigger aria-label={`Actions for ${utility.name}`} className={cn("flex size-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100", focus)}>
-                        <MoreHorizontal className="size-4" />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => actions.onEdit(utility)}>
-                          <Pencil className="size-3.5" /> Edit
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => actions.onDuplicate(utility)}>
-                          <Copy className="size-3.5" /> Duplicate
-                        </DropdownMenuItem>
-                        <DropdownMenuItem variant="destructive" onSelect={() => actions.onDelete(utility)}>
-                          <Trash2 className="size-3.5" /> Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </td>
-                </tr>
-                {expanded && (
-                  <tr>
-                    <td colSpan={6} className="pb-2">
-                      <Readings utility={utility} usage={usage} />
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
     </div>
   );
 }

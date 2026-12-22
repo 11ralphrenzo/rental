@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { format, parse } from "date-fns";
 import { AlertCircle, FilePlus, FilterX, RefreshCw } from "lucide-react";
@@ -9,10 +9,14 @@ import { GetAllProperties } from "@/services/property-service";
 import { GetAllBills, UpdateBillStatus } from "@/services/bills-service";
 import { GetAllRenters } from "@/services/renter-service";
 import { GetAllRequests, UpdateRequest } from "@/services/admin-requests-service";
+import { GetAllUtilities } from "@/services/utility-service";
+import { GetAllConnections, GetAllMainBills, GetAllReadings } from "@/services/connection-service";
 import { Property } from "@/models/property";
 import { Bill } from "@/models/bill";
 import { Renter } from "@/models/renter";
 import { RenterRequest } from "@/models/request";
+import { Utility } from "@/models/utility";
+import { Connection, MainBill, MeterReading } from "@/models/connection";
 import { BillStatus } from "@/lib/enum";
 import { cn, handleAxiosError } from "@/lib/utils";
 import { useAlertDialog } from "@/context/AlertDialogContext";
@@ -26,6 +30,8 @@ import {
 import BillsPanel from "./components/bills-panel";
 import { StatTile } from "./components/shared";
 import UnitsPanel from "./components/units-panel";
+import AlertsPanel from "./components/alerts-panel";
+import CollectionsPanel from "./components/collections-panel";
 import { MonthlyChart, OpenRequests, UpcomingBilling } from "./components/side-panels";
 import {
   PERIODS,
@@ -50,6 +56,10 @@ export default function AdminDashboard() {
   const [properties, setProperties] = useState<Property[] | null>(null);
   const [renters, setRenters] = useState<Renter[] | null>(null);
   const [requests, setRequests] = useState<RenterRequest[] | null>(null);
+  const [utilities, setUtilities] = useState<Utility[] | null>(null);
+  const [connections, setConnections] = useState<Connection[] | null>(null);
+  const [papers, setPapers] = useState<MainBill[] | null>(null);
+  const [readings, setReadings] = useState<MeterReading[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(true);
 
@@ -64,6 +74,10 @@ export default function AdminDashboard() {
       GetAllProperties().then((res) => setProperties(res.data)),
       GetAllRenters().then((res) => setRenters(res.data)),
       GetAllRequests().then((res) => setRequests(res.data)),
+      GetAllUtilities().then((res) => setUtilities(res.data)),
+      GetAllConnections().then((res) => setConnections(res.data)),
+      GetAllMainBills().then((res) => setPapers(res.data)),
+      GetAllReadings().then((res) => setReadings(res.data)),
     ]);
     setFailed(results.some((r) => r.status === "rejected"));
     setRefreshing(false);
@@ -149,6 +163,15 @@ export default function AdminDashboard() {
   );
   const inUnit = (id?: string) =>
     unit === "all" || id === unit || (!!id && groupIds.has(id));
+
+  // Alerts are judged only once everything they look at has arrived
+  const alertData = useMemo(
+    () =>
+      bills && properties && utilities && connections && papers && readings
+        ? { bills, properties, utilities, connections, papers, readings }
+        : null,
+    [bills, properties, utilities, connections, papers, readings],
+  );
 
   const unitBills = bills && bills.filter((b) => inUnit(unitIdOf(b)));
   const periodBills =
@@ -308,6 +331,8 @@ export default function AdminDashboard() {
         />
       </div>
 
+      <AlertsPanel data={alertData} inUnit={inUnit} />
+
       <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-3">
         <div className="min-w-0 xl:col-span-2">
           <BillsPanel
@@ -334,6 +359,8 @@ export default function AdminDashboard() {
           />
         </div>
       </div>
+
+      <CollectionsPanel bills={unitBills} failed={failed} />
 
       <UnitsPanel
         properties={properties}

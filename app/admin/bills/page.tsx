@@ -23,6 +23,8 @@ import {
 } from "@/services/bills-service";
 import { GetAllRenters } from "@/services/renter-service";
 import { GetAllUtilities } from "@/services/utility-service";
+import { GetAllConnections, GetAllMainBills, GetAllReadings } from "@/services/connection-service";
+import { Connection, MainBill, MeterReading } from "@/models/connection";
 import { Bill } from "@/models/bill";
 import { Renter } from "@/models/renter";
 import { Utility } from "@/models/utility";
@@ -122,6 +124,9 @@ export default function Page() {
   const [bills, setBills] = useState<Bill[] | null>(null);
   const [renters, setRenters] = useState<Renter[] | null>(null);
   const [utilities, setUtilities] = useState<Utility[] | null>(null);
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [papers, setPapers] = useState<MainBill[]>([]);
+  const [readings, setReadings] = useState<MeterReading[]>([]);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(true);
   const [form, setForm] = useState<{ bill?: Bill; renterId?: string } | null>(null);
@@ -142,6 +147,10 @@ export default function Page() {
       GetAllBills().then((res) => setBills(res.data)),
       GetAllRenters().then((res) => setRenters(res.data)),
       GetAllUtilities().then((res) => setUtilities(res.data)),
+      // Without them new bills simply use the plain utility rate
+      GetAllConnections().then((res) => setConnections(res.data)).catch(() => {}),
+      GetAllMainBills().then((res) => setPapers(res.data)).catch(() => {}),
+      GetAllReadings().then((res) => setReadings(res.data)).catch(() => {}),
     ]);
     setFailed(results.some((r) => r.status === "rejected"));
     setRefreshing(false);
@@ -596,6 +605,9 @@ export default function Page() {
           renters={renters}
           utilities={utilities}
           bills={bills}
+          connections={connections}
+          papers={papers}
+          readings={readings}
           onSave={save}
           onPdf={(action) => form.bill && pdf(form.bill, action)}
           onDelete={() => {

@@ -15,4 +15,6 @@ export type Admin = {
   viber?: string;
   payment_channels?: PaymentChannel[];
   allow_requests?: boolean;
+  /** Where the daily reminder digest is sent; empty means no reminders */
+  reminder_email?: string;
 };

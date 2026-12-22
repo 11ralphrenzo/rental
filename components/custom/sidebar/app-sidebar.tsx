@@ -4,6 +4,7 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import {
   CirclePlus,
+  Gauge,
   Home,
   Inbox,
   LayoutGrid,
@@ -36,6 +37,7 @@ import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { useSidebarData } from "@/components/custom/sidebar/use-sidebar-data";
 import { cn } from "@/lib/utils";
+import { colorOf } from "@/app/admin/utilities/components/meter-colors";
 
 const adminNavItems = [
   { name: "Dashboard", href: "/admin", icon: LayoutGrid },
@@ -65,13 +67,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { user } = useAuth();
   const pathname = usePathname();
   const { isMobile, state, setOpenMobile, toggleSidebar } = useSidebar();
-  const { newRequests, billing } = useSidebarData();
+  const { newRequests, billing, readings } = useSidebarData();
 
   // On a phone the menu covers the page, so it has to get out of the way
   const close = () => setOpenMobile(false);
 
   const badges: Record<string, { count: number; label: string; color: string }> = {
     Bills: { count: billing?.overdue ?? 0, label: "overdue", color: "bg-red-600 text-white!" },
+    Utilities: { count: readings?.length ?? 0, label: "to read", color: "bg-amber-400 text-zinc-900!" },
     Requests: { count: newRequests, label: "new", color: "bg-amber-400 text-zinc-900!" },
   };
 
@@ -133,6 +136,36 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarMenu>
           </nav>
         </SidebarGroup>
+
+        {!!readings?.length && (
+          <SidebarGroup className="group-data-[collapsible=icon]:hidden">
+            <SidebarGroupLabel className="h-6 text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+              To read · {readings.length}
+            </SidebarGroupLabel>
+            <ul className="max-h-40 space-y-1 overflow-y-auto">
+              {readings.map(({ connection, days, date }) => (
+                <li key={connection.id}>
+                  <Link
+                    href="/admin/utilities"
+                    onClick={close}
+                    aria-label={`Read the sub-meters of ${connection.name}, ${dueText(days)}`}
+                    className="group/read flex items-center gap-2 rounded-xl border border-zinc-200/60 bg-white px-2.5 py-1.5 outline-none hover:border-zinc-400 focus-visible:ring-[3px] focus-visible:ring-primary/50"
+                  >
+                    <span className={cn("h-7 w-1 shrink-0 rounded-full", colorOf(connection).bar)} aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-bold text-zinc-900">{connection.name}</span>
+                      <span className="block truncate text-[11px] text-zinc-500">
+                        {date.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·{" "}
+                        <span className={cn(days <= 0 && "font-bold text-red-600")}>{dueText(days)}</span>
+                      </span>
+                    </span>
+                    <Gauge className="size-4 shrink-0 text-zinc-400 group-hover/read:text-zinc-900" aria-hidden />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </SidebarGroup>
+        )}
 
         {billing && (
           <SidebarGroup className="min-h-28 flex-1 group-data-[collapsible=icon]:hidden">

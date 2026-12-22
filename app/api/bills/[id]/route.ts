@@ -1,3 +1,4 @@
+import { FieldValue } from "firebase-admin/firestore";
 import { db } from "@/lib/firebaseAdmin";
 import { BillStatus } from "@/lib/enum";
 import { NextRequest, NextResponse } from "next/server";
@@ -64,7 +65,14 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ message: "Forbidden" }, { status: 403 });
     }
 
-    await docRef.update({ status, updatedAt: new Date() });
+    // Remember the day a bill became paid, and forget it if the bill is reopened
+    const wasPaid = docSnap.data()?.status === BillStatus.PAID;
+    const paidAt =
+      status === BillStatus.PAID
+        ? wasPaid ? undefined : new Date()
+        : wasPaid ? FieldValue.delete() : undefined;
+
+    await docRef.update({ status, updatedAt: new Date(), ...(paidAt !== undefined && { paidAt }) });
 
     return NextResponse.json({ id, status });
   } catch (err: any) {

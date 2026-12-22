@@ -28,4 +28,6 @@ export type Bill = {
   status: BillStatus;
   createdAt: Date;
   updatedAt?: Date;
+  /** The day the bill was marked paid; older paid bills don't have one */
+  paidAt?: Date;
 };

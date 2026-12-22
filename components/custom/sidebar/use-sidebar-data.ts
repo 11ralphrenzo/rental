@@ -7,6 +7,8 @@ import { BillStatus } from "@/lib/enum";
 import { GetAllRequests } from "@/services/admin-requests-service";
 import { GetAllBills } from "@/services/bills-service";
 import { GetAllRenters } from "@/services/renter-service";
+import { GetAllConnections, GetAllMainBills } from "@/services/connection-service";
+import { Reading, readingsDue } from "@/app/admin/utilities/components/connections";
 import { statusOf } from "@/app/admin/components/dashboard-utils";
 import { billingDue, Due } from "./billing-due";
 
@@ -30,6 +32,7 @@ function useReloadOnSave(paths: RegExp, load: () => void) {
 
 const REQUESTS = /requests/;
 const BILLING = /bills|renters|properties/;
+const METERS = /connections|main-bills/;
 
 /** The counts and reminders shown in the admin sidebar */
 export function useSidebarData() {
@@ -37,6 +40,8 @@ export function useSidebarData() {
   const [newRequests, setNewRequests] = useState(0);
   // null until loaded, so that "nothing due" isn't claimed too early
   const [billing, setBilling] = useState<{ overdue: number; due: Due[] } | null>(null);
+
+  const [readings, setReadings] = useState<Reading[] | null>(null);
 
   const loadRequests = useCallback(() => {
     GetAllRequests()
@@ -55,13 +60,21 @@ export function useSidebarData() {
       .catch(() => {});
   }, []);
 
+  const loadReadings = useCallback(() => {
+    Promise.all([GetAllConnections(), GetAllMainBills()])
+      .then(([connections, papers]) => setReadings(readingsDue(connections.data, papers.data)))
+      .catch(() => {});
+  }, []);
+
   // Tenants send requests at any time, so these are recounted on every page
   useEffect(() => loadRequests(), [pathname, loadRequests]);
   // Bills only change when saved here, so they are fetched once
   useEffect(() => loadBilling(), [loadBilling]);
+  useEffect(() => loadReadings(), [loadReadings]);
 
   useReloadOnSave(REQUESTS, loadRequests);
   useReloadOnSave(BILLING, loadBilling);
+  useReloadOnSave(METERS, loadReadings);
 
-  return { newRequests, billing };
+  return { newRequests, billing, readings };
 }
